@@ -163,7 +163,7 @@ YEARS = ["1900", "1991", "1992", "1993", "1994", "1995", "1996", "1997", "1998",
 
 # Online Stream and Download
 STREAM_MODE = bool(environ.get('STREAM_MODE', True)) # Set True or False
-ENABLE_RICH_MESSAGES = environ.get('ENABLE_RICH_MESSAGES', 'True').strip().lower() in ('true', '1', 'yes', 'on')
+ENABLE_RICH_MESSAGES = (environ.get('ENABLE_RICH_MESSAGES') or 'True').strip().lower() in ('true', '1', 'yes', 'on')
 
 # If Stream Mode Is True Then Fill All Required Variable, If False Then Don't Fill.
 MULTI_CLIENT = False
