@@ -11,7 +11,7 @@ from VLCBox.bot import work_loads
 from pyrogram import Client, utils, raw
 from VLCBox.util.file_properties import get_file_ids
 from pyrogram.session import Session, Auth
-from pyrogram.errors import AuthBytesInvalid
+from pyrogram.errors import AuthBytesInvalid, FileReferenceExpired, FloodWait
 from VLCBox.server.exceptions import FIleNotFound
 from pyrogram.file_id import FileId, FileType, ThumbnailSource
 
@@ -58,6 +58,7 @@ class ByteStreamer:
         if not file_id:
             logging.debug(f"Message with ID {id} not found")
             raise FIleNotFound
+        setattr(file_id, "message_id", id)
         self.cached_file_ids[id] = file_id
         logging.debug(f"Cached media message with ID {id}")
         return self.cached_file_ids[id]
@@ -164,6 +165,39 @@ class ByteStreamer:
             )
         return location
 
+    async def _fetch_chunk(
+        self,
+        media_session: Session,
+        location,
+        offset: int,
+        chunk_size: int,
+        file_id: FileId,
+    ):
+        """Fetch a single chunk from Telegram, retrying briefly on FloodWait or expired file_reference."""
+        for attempt in range(2):
+            try:
+                res = await media_session.send(
+                    raw.functions.upload.GetFile(
+                        location=location, offset=offset, limit=chunk_size
+                    ),
+                )
+                return res, location
+            except FloodWait as e:
+                wait_seconds = getattr(e, "value", 0)
+                if wait_seconds <= 15 and attempt == 0:
+                    await asyncio.sleep(wait_seconds)
+                    continue
+                raise
+            except FileReferenceExpired:
+                msg_id = getattr(file_id, "message_id", None)
+                if msg_id is not None and attempt == 0:
+                    self.cached_file_ids.pop(msg_id, None)
+                    refreshed = await self.generate_file_properties(msg_id)
+                    location = await self.get_location(refreshed)
+                    continue
+                raise
+        return None, location
+
     async def yield_file(
         self,
         file_id: FileId,
@@ -173,7 +207,7 @@ class ByteStreamer:
         last_part_cut: int,
         part_count: int,
         chunk_size: int,
-    ) -> Union[str, None]:
+    ) -> Union[bytes, None]:
         """
         Custom generator that yields the bytes of the media file.
         Modded from <https://github.com/eyaadh/megadlbot_oss/blob/master/mega/telegram/utils/custom_download.py#L20>
@@ -181,18 +215,13 @@ class ByteStreamer:
         """
         client = self.client
         work_loads[index] += 1
-        logging.debug(f"Starting to yielding file with client {index}.")
-        media_session = await self.generate_media_session(client, file_id)
-
+        logging.debug(f"Starting to yield file with client {index}.")
         current_part = 1
-        location = await self.get_location(file_id)
 
         try:
-            r = await media_session.send(
-                raw.functions.upload.GetFile(
-                    location=location, offset=offset, limit=chunk_size
-                ),
-            )
+            media_session = await self.generate_media_session(client, file_id)
+            location = await self.get_location(file_id)
+            r, location = await self._fetch_chunk(media_session, location, offset, chunk_size, file_id)
             if isinstance(r, raw.types.upload.File):
                 while True:
                     chunk = r.bytes
@@ -213,16 +242,18 @@ class ByteStreamer:
                     if current_part > part_count:
                         break
 
-                    r = await media_session.send(
-                        raw.functions.upload.GetFile(
-                            location=location, offset=offset, limit=chunk_size
-                        ),
-                    )
-        except (TimeoutError, AttributeError):
+                    r, location = await self._fetch_chunk(media_session, location, offset, chunk_size, file_id)
+                    if not isinstance(r, raw.types.upload.File):
+                        break
+        except (TimeoutError, AttributeError, ConnectionResetError, BrokenPipeError):
             pass
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logging.warning(f"Streaming interrupted on client {index} at part {current_part}: {e}")
         finally:
-            logging.debug("Finished yielding file with {current_part} parts.")
-            work_loads[index] -= 1
+            logging.debug(f"Finished yielding file with {current_part} parts.")
+            work_loads[index] = max(0, work_loads[index] - 1)
 
     
     async def clean_cache(self) -> None:

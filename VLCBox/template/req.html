@@ -1,222 +1,3019 @@
-<!--  Don't Remove Credit @vlcbox Subscribe Telegram Channel For Amazing Bot @vlcbox Ask Doubt on telegram @rickakhtar -->
+<!-- Don't Remove Credit @vlcbox Subscribe Telegram Channel For Amazing Bot @vlcbox Ask Doubt on telegram @rickakhtar -->
+{% set safe_tag = media_tag if media_tag in ['video', 'audio'] else 'video' %}
+{% set safe_mime = mime_type or ('audio/mpeg' if safe_tag == 'audio' else 'video/mp4') %}
+{% set safe_path = stream_path or '' %}
+{% set safe_ext = file_ext or '' %}
+{% set safe_size = file_size or 'Stream Ready' %}
+{% set safe_uid = file_unique_id or file_name %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ file_name }} | VLCBox Stream</title>
-    <link rel="shortcut icon" href="https://i.ibb.co/qJyZWCv/20230629-081948-0000.png" type="image/x-icon">
-    
-    <!-- Premium Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
-    
-    <!-- Frameworks -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
-    
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        primary: '#6366f1',
-                        secondary: '#a855f7',
-                        accent: '#ec4899',
-                        dark: '#020617',
-                        vlc: '#ff8800',
-                        mx: '#00ccff',
-                        playit: '#22abbd'
-                    }
-                }
-            }
-        }
-    </script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08090D">
+  <title>{{ file_name }} | VLCBOX</title>
+  <link rel="shortcut icon" href="https://i.ibb.co/qJyZWCv/20230629-081948-0000.png" type="image/x-icon">
 
-    <style>
-        body { font-family: 'Outfit', sans-serif; background: #020617; }
-        .glass { 
-            background: rgba(255, 255, 255, 0.02); 
-            backdrop-filter: blur(20px); 
-            border: 1px solid rgba(255, 255, 255, 0.05); 
-        }
-        .mesh-bg {
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1;
-            background: radial-gradient(circle at 0% 0%, rgba(99, 102, 241, 0.08) 0%, transparent 50%),
-                        radial-gradient(circle at 100% 100%, rgba(236, 72, 153, 0.08) 0%, transparent 50%);
-        }
-        .player-container {
-            box-shadow: 0 0 50px rgba(99, 102, 241, 0.15);
-            border: 1px solid rgba(99, 102, 241, 0.2);
-            border-radius: 20px;
-            overflow: hidden;
-        }
-        .plyr--full-ui.plyr--video .plyr__control--overlaid { background: #6366f1; }
-        .plyr--video .plyr__controls { background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.7)); }
-        
-        .external-btn {
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid rgba(255, 255, 255, 0.05);
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-        .external-btn:hover {
-            background: rgba(255, 255, 255, 0.07);
-            transform: translateY(-3px);
-            border-color: rgba(255, 255, 255, 0.15);
-            box-shadow: 0 10px 20px rgba(0,0,0,0.4);
-        }
-        .btn-pulse {
-            animation: pulse-glow 2s infinite;
-        }
-        @keyframes pulse-glow {
-            0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4); }
-            70% { box-shadow: 0 0 0 10px rgba(99, 102, 241, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
-        }
-    </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #08090D;
+      --surface: #111318;
+      --surface-elevated: #171A21;
+      --surface-border: rgba(255, 255, 255, 0.08);
+      --surface-border-hover: rgba(167, 139, 250, 0.35);
+      --accent: #7C5CFC;
+      --accent-secondary: #A78BFA;
+      --accent-glow: rgba(124, 92, 252, 0.32);
+      --text: #FFFFFF;
+      --text-muted: #A1A1AA;
+      --text-dim: #71717A;
+      --danger: #EF4444;
+      --success: #22C55E;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --target-size: 38px;
+      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    @media (pointer: coarse) {
+      :root {
+        --target-size: 44px;
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-tap-highlight-color: transparent;
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(124, 92, 252, 0.14), transparent 70%),
+        radial-gradient(ellipse 60% 40% at 100% 100%, rgba(167, 139, 250, 0.06), transparent 65%),
+        var(--bg);
+      color: var(--text);
+      overflow-wrap: break-word;
+      line-height: 1.5;
+    }
+
+    button, a {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    :where(a, button, input, [tabindex]):focus-visible {
+      outline: 2px solid var(--accent-secondary);
+      outline-offset: 2px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(8, 9, 13, 0.78);
+      border-bottom: 1px solid var(--surface-border);
+    }
+
+    .header-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 12px max(16px, env(safe-area-inset-left, 0px)) 12px max(16px, env(safe-area-inset-right, 0px));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      min-height: 40px;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-secondary));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 6px 20px rgba(124, 92, 252, 0.35);
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-tag {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-secondary);
+      background: rgba(124, 92, 252, 0.14);
+      border: 1px solid rgba(167, 139, 250, 0.25);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .header-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-decoration: none;
+      border: 1px solid transparent;
+      transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .header-link:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--surface-border);
+    }
+
+    .header-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      background: linear-gradient(135deg, var(--accent), #6D4AFF);
+      color: #FFFFFF;
+      box-shadow: 0 4px 16px rgba(124, 92, 252, 0.35);
+      transition: transform 150ms ease, box-shadow 150ms ease;
+    }
+
+    .header-cta:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 22px rgba(124, 92, 252, 0.5);
+    }
+
+    @media (max-width: 520px) {
+      .header-link-hide-sm {
+        display: none;
+      }
+    }
+
+    /* Main Container */
+    .page-main {
+      flex: 1;
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px max(16px, env(safe-area-inset-left, 0px)) 48px max(16px, env(safe-area-inset-right, 0px));
+    }
+
+    /* Player Stage */
+    .player-stage {
+      margin-bottom: 24px;
+    }
+
+    .player-shell {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 76dvh;
+      margin: 0 auto;
+      background: #000000;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow:
+        0 28px 70px rgba(0, 0, 0, 0.72),
+        0 0 0 1px rgba(124, 92, 252, 0.12);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      contain: layout style;
+    }
+
+    .player-shell.is-audio {
+      aspect-ratio: auto;
+      min-height: 340px;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(124, 92, 252, 0.22), transparent 55%),
+        radial-gradient(circle at 80% 80%, rgba(167, 139, 250, 0.14), transparent 55%),
+        var(--surface);
+    }
+
+    .player-shell:fullscreen,
+    .player-shell:-webkit-full-screen {
+      width: 100vw;
+      height: 100dvh;
+      max-height: none;
+      border-radius: 0;
+      border: 0;
+    }
+
+    .player-shell.hide-cursor {
+      cursor: none;
+    }
+
+    .media-element {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+      background: #000000;
+    }
+
+    .player-shell.is-audio .media-element {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Audio Visualizer Stage */
+    .audio-backdrop {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 26px 24px 96px;
+      text-align: center;
+      gap: 12px;
+    }
+
+    .player-shell.is-audio .center-overlay {
+      padding-top: 118px;
+    }
+
+    .audio-disc {
+      width: 84px;
+      height: 84px;
+      border-radius: 24px;
+      background: linear-gradient(135deg, rgba(124, 92, 252, 0.24), rgba(167, 139, 250, 0.1));
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      display: grid;
+      place-items: center;
+      color: var(--accent-secondary);
+      box-shadow: 0 12px 36px rgba(124, 92, 252, 0.25);
+      transition: transform 300ms ease, box-shadow 300ms ease;
+    }
+
+    .player-shell.is-playing .audio-disc {
+      box-shadow: 0 0 42px rgba(124, 92, 252, 0.48);
+    }
+
+    .audio-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 22px;
+    }
+
+    .audio-bars span {
+      width: 4px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent-secondary);
+      opacity: 0.45;
+      transition: height 180ms ease;
+    }
+
+    .player-shell.is-playing .audio-bars span {
+      opacity: 1;
+      animation: eq-bar 900ms ease-in-out infinite alternate;
+    }
+
+    .player-shell.is-playing .audio-bars span:nth-child(2) { animation-delay: 150ms; }
+    .player-shell.is-playing .audio-bars span:nth-child(3) { animation-delay: 320ms; }
+    .player-shell.is-playing .audio-bars span:nth-child(4) { animation-delay: 110ms; }
+    .player-shell.is-playing .audio-bars span:nth-child(5) { animation-delay: 260ms; }
+
+    @keyframes eq-bar {
+      from { height: 5px; }
+      to { height: 22px; }
+    }
+
+    /* Ambient Idle Backdrop (before first frame paints) */
+    .poster-backdrop {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(124, 92, 252, 0.16), transparent 62%),
+        linear-gradient(180deg, rgba(17, 19, 24, 0.55), rgba(8, 9, 13, 0.92));
+      pointer-events: none;
+      opacity: 1;
+      transition: opacity 280ms ease;
+      z-index: 1;
+    }
+
+    .player-shell.has-frame .poster-backdrop {
+      opacity: 0;
+    }
+
+    /* Touch / Click Gesture Layer */
+    .gesture-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .gesture-zone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .seek-feedback {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 12px 18px;
+      border-radius: 999px;
+      background: rgba(17, 19, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      opacity: 0;
+      transform: scale(0.86);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+
+    .seek-feedback.is-visible {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    /* Top Gradient Bar inside Player (Title in Fullscreen + Quick Status) */
+    .player-top-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 5;
+      padding: max(14px, env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px)) 28px max(18px, env(safe-area-inset-left, 0px));
+      background: linear-gradient(180deg, rgba(8, 9, 13, 0.86) 0%, rgba(8, 9, 13, 0.35) 60%, transparent 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 220ms ease, transform 220ms ease;
+      pointer-events: none;
+    }
+
+    .player-shell.controls-visible .player-top-bar {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .player-top-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #FFFFFF;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    }
+
+    .player-top-pill {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(17, 19, 24, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--accent-secondary);
+    }
+
+    /* Center Play Button & Buffering Spinner */
+    .center-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+    }
+
+    .center-play-btn {
+      pointer-events: auto;
+      width: 70px;
+      height: 70px;
+      border-radius: 999px;
+      background: rgba(124, 92, 252, 0.92);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 12px 36px rgba(124, 92, 252, 0.55), 0 0 0 8px rgba(124, 92, 252, 0.18);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, background-color 180ms ease;
+    }
+
+    .center-play-btn:hover {
+      background: #8B6EFF;
+      transform: scale(1.06);
+    }
+
+    .center-play-btn:active {
+      transform: scale(0.95);
+    }
+
+    .player-shell.is-playing .center-play-btn,
+    .player-shell.is-buffering .center-play-btn,
+    .player-shell.has-error .center-play-btn {
+      opacity: 0;
+      transform: scale(0.85);
+      pointer-events: none;
+    }
+
+    .buffer-indicator {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 20px;
+      border-radius: 16px;
+      background: rgba(17, 19, 24, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(10px);
+      opacity: 0;
+      transform: scale(0.92);
+      transition: opacity 160ms ease, transform 160ms ease;
+    }
+
+    .player-shell.is-buffering .buffer-indicator {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.18);
+      border-top-color: var(--accent-secondary);
+      animation: spin 750ms linear infinite;
+    }
+
+    .buffer-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Resume Toast */
+    .resume-toast {
+      position: absolute;
+      left: 16px;
+      bottom: 84px;
+      z-index: 8;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: rgba(17, 19, 24, 0.92);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      font-size: 12px;
+      color: var(--text);
+      animation: slide-up 220ms ease-out;
+    }
+
+    .resume-toast-btn {
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: rgba(124, 92, 252, 0.22);
+      color: var(--accent-secondary);
+      font-weight: 600;
+      font-size: 12px;
+      min-height: 28px;
+    }
+
+    .resume-toast-btn:hover {
+      background: rgba(124, 92, 252, 0.36);
+    }
+
+    .resume-toast-close {
+      color: var(--text-muted);
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      border-radius: 6px;
+    }
+
+    @keyframes slide-up {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Error Overlay */
+    .error-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      background: rgba(8, 9, 13, 0.94);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .error-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #FCA5A5;
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+    }
+
+    .error-title {
+      margin: 0 0 6px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .error-message {
+      margin: 0 0 20px;
+      max-width: 440px;
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    .error-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .error-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 40px;
+      padding: 0 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: background-color 150ms ease, transform 150ms ease;
+    }
+
+    .error-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .error-btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .error-btn-primary:hover {
+      background: #8B6EFF;
+    }
+
+    /* Controls Bar */
+    .player-controls {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 6;
+      padding: 36px max(14px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+      background: linear-gradient(0deg, rgba(8, 9, 13, 0.94) 0%, rgba(8, 9, 13, 0.66) 55%, transparent 100%);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 220ms ease, transform 220ms ease;
+      pointer-events: none;
+    }
+
+    .player-shell.controls-visible .player-controls,
+    .player-shell:focus-within .player-controls {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .player-shell.has-error .player-controls,
+    .player-shell.has-error .player-top-bar {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Progress / Seek Timeline */
+    .timeline-wrap {
+      position: relative;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      touch-action: none;
+      margin-bottom: 4px;
+    }
+
+    .timeline-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      overflow: hidden;
+      transition: height 140ms ease;
+    }
+
+    .timeline-wrap:hover .timeline-track,
+    .timeline-wrap.is-scrubbing .timeline-track,
+    .timeline-wrap:focus-visible .timeline-track {
+      height: 6px;
+    }
+
+    .timeline-buffered {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 0%;
+      background: rgba(255, 255, 255, 0.36);
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .timeline-played {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-secondary));
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .timeline-thumb {
+      position: absolute;
+      top: 50%;
+      left: 0%;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 0 0 3px rgba(124, 92, 252, 0.45), 0 2px 6px rgba(0, 0, 0, 0.6);
+      transform: translate(-50%, -50%) scale(0);
+      transition: transform 140ms ease;
+      pointer-events: none;
+    }
+
+    .timeline-wrap:hover .timeline-thumb,
+    .timeline-wrap.is-scrubbing .timeline-thumb,
+    .timeline-wrap:focus-visible .timeline-thumb {
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    @media (pointer: coarse) {
+      .timeline-wrap {
+        height: 30px;
+      }
+      .timeline-thumb {
+        transform: translate(-50%, -50%) scale(0.9);
+      }
+    }
+
+    .timeline-tooltip {
+      position: absolute;
+      bottom: 28px;
+      left: 0;
+      transform: translateX(-50%);
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(17, 19, 24, 0.95);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: #FFFFFF;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 120ms ease;
+      white-space: nowrap;
+    }
+
+    .timeline-wrap:hover .timeline-tooltip.is-active,
+    .timeline-wrap.is-scrubbing .timeline-tooltip.is-active {
+      opacity: 1;
+    }
+
+    /* Controls Row */
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .ctrl-btn {
+      position: relative;
+      min-width: var(--target-size);
+      min-height: var(--target-size);
+      padding: 0 8px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: rgba(255, 255, 255, 0.92);
+      transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #FFFFFF;
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.94);
+    }
+
+    .ctrl-btn[aria-pressed="true"] {
+      color: var(--accent-secondary);
+    }
+
+    .ctrl-badge-text {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .time-display {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.9);
+      padding: 0 8px;
+      white-space: nowrap;
+    }
+
+    .time-sep {
+      color: var(--text-dim);
+      margin: 0 2px;
+    }
+
+    .time-duration {
+      color: var(--text-muted);
+    }
+
+    /* Volume Slider */
+    .volume-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .volume-slider-wrap {
+      width: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      transition: width 180ms ease;
+    }
+
+    .volume-group:hover .volume-slider-wrap,
+    .volume-group:focus-within .volume-slider-wrap {
+      width: 78px;
+      margin-right: 4px;
+    }
+
+    .volume-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 74px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.25);
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .volume-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    .volume-range::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border: 0;
+      border-radius: 50%;
+      background: #FFFFFF;
+    }
+
+    /* Popover Menus inside Player */
+    .menu-anchor {
+      position: relative;
+    }
+
+    .player-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 10px);
+      min-width: 160px;
+      max-height: 240px;
+      overflow-y: auto;
+      padding: 6px;
+      border-radius: 12px;
+      background: rgba(17, 19, 24, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(16px);
+      z-index: 20;
+    }
+
+    .menu-heading {
+      padding: 6px 10px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+
+    .menu-item {
+      width: 100%;
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-align: left;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .menu-item:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #FFFFFF;
+    }
+
+    .menu-item[aria-checked="true"] {
+      background: rgba(124, 92, 252, 0.2);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .menu-check {
+      width: 14px;
+      height: 14px;
+      color: var(--accent-secondary);
+      opacity: 0;
+      flex-shrink: 0;
+    }
+
+    .menu-item[aria-checked="true"] .menu-check {
+      opacity: 1;
+    }
+
+    @media (max-width: 560px) {
+      .hide-xs,
+      .volume-slider-wrap {
+        display: none !important;
+      }
+      .controls-row {
+        gap: 6px;
+      }
+      .time-display {
+        font-size: 11px;
+        padding: 0 6px;
+      }
+      .ctrl-btn {
+        min-width: 34px;
+        padding: 0 5px;
+      }
+    }
+
+    /* Media Info Header Below Player */
+    .media-info-card {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      margin-bottom: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .media-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .media-title {
+      margin: 0;
+      font-size: clamp(1.125rem, 1rem + 0.8vw, 1.5rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+      color: var(--text);
+      text-wrap: balance;
+      max-width: 100%;
+    }
+
+    .media-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--surface-border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .meta-chip-accent {
+      background: rgba(124, 92, 252, 0.14);
+      border-color: rgba(167, 139, 250, 0.28);
+      color: var(--accent-secondary);
+      font-weight: 600;
+    }
+
+    .meta-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
+    }
+
+    .quick-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .action-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 0 16px;
+      border-radius: var(--radius-md);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--surface-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+    }
+
+    .action-btn:hover {
+      background: rgba(255, 255, 255, 0.09);
+      border-color: rgba(255, 255, 255, 0.18);
+      transform: translateY(-1px);
+    }
+
+    .action-btn-primary {
+      background: linear-gradient(135deg, var(--accent), #6D4AFF);
+      border-color: rgba(167, 139, 250, 0.35);
+      color: #FFFFFF;
+      box-shadow: 0 8px 24px rgba(124, 92, 252, 0.3);
+    }
+
+    .action-btn-primary:hover {
+      background: linear-gradient(135deg, #8B6EFF, var(--accent));
+      border-color: var(--accent-secondary);
+      box-shadow: 0 10px 28px rgba(124, 92, 252, 0.45);
+    }
+
+    /* Section Heading */
+    .section-block {
+      margin-bottom: 24px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-subtitle {
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    /* External Players Grid */
+    .external-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 12px;
+    }
+
+    .ext-card {
+      min-height: 88px;
+      padding: 14px 12px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      text-decoration: none;
+      transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+    }
+
+    .ext-card:hover {
+      transform: translateY(-2px);
+      background: var(--surface-elevated);
+      border-color: var(--surface-border-hover);
+      box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+    }
+
+    .ext-card:active {
+      transform: scale(0.98);
+    }
+
+    .ext-card-download {
+      background: linear-gradient(180deg, rgba(124, 92, 252, 0.14), rgba(124, 92, 252, 0.05));
+      border-color: rgba(124, 92, 252, 0.35);
+    }
+
+    .ext-card-download:hover {
+      border-color: var(--accent-secondary);
+      background: linear-gradient(180deg, rgba(124, 92, 252, 0.24), rgba(124, 92, 252, 0.1));
+    }
+
+    .ext-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    .ext-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .ext-hint {
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    /* Info / Support Row */
+    .support-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+
+    .info-card {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+
+    .info-card h3 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .info-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    .info-card a {
+      color: var(--accent-secondary);
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--surface-border);
+      background: rgba(8, 9, 13, 0.7);
+      padding: 20px max(16px, env(safe-area-inset-left, 0px)) max(22px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-right, 0px));
+    }
+
+    .footer-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .footer-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--text);
+    }
+
+    /* Toast Notification */
+    .app-toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(20px, env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%) translateY(16px);
+      z-index: 60;
+      max-width: min(92vw, 460px);
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: rgba(23, 26, 33, 0.96);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease, transform 200ms ease;
+    }
+
+    .app-toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    .app-toast-btn {
+      flex-shrink: 0;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      min-height: 30px;
+    }
+
+    /* Shortcuts Modal */
+    dialog.shortcuts-dialog {
+      width: min(92vw, 460px);
+      margin: auto;
+      padding: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 18px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+    }
+
+    dialog.shortcuts-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(4px);
+    }
+
+    .dialog-head {
+      padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--surface-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .dialog-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .dialog-close {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .dialog-close:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .shortcuts-list {
+      padding: 14px 20px 20px;
+      margin: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+    }
+
+    .shortcuts-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 3px 7px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
 </head>
-<body class="text-slate-200 min-h-screen selection:bg-primary/30">
-    <div class="mesh-bg"></div>
-    
-    <!-- Navbar -->
-    <header class="w-full px-8 py-6 flex justify-between items-center z-50 backdrop-blur-md sticky top-0 border-b border-white/5">
-        <a href="https://t.me/vlcbox" class="flex items-center gap-3">
-            <img src="https://i.ibb.co/356f2g1J/photo-2026-02-12-22-08-21.jpg" class="w-10 h-10 rounded-xl shadow-lg" alt="VLCBox">
-            <span class="text-xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">VLCBox Stream</span>
-        </a>
-        <div class="flex items-center gap-4">
-            <a href="https://telegram.me/rickakhtar" class="hidden sm:block text-xs font-bold uppercase tracking-widest text-slate-500 hover:text-white transition-colors">Developer</a>
-            <a href="https://telegram.me/vlcbox" class="bg-primary px-5 py-2 rounded-full text-xs font-bold shadow-lg shadow-primary/20 hover:scale-105 transition-all">Updates</a>
-        </div>
-    </header>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="https://t.me/vlcbox" class="brand" aria-label="VLCBOX Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="#FFFFFF"/>
+          </svg>
+        </span>
+        <span class="brand-name">
+          VLCBOX
+          <span class="brand-tag">Stream</span>
+        </span>
+      </a>
 
-    <main class="max-w-6xl mx-auto px-6 py-10">
-        <!-- Title & Info -->
-        <div class="mb-10 text-center md:text-left">
-            <h1 class="text-2xl md:text-3xl font-bold mb-4 leading-tight tracking-tight text-white" id="myDiv">
-                {{ file_name }}
-            </h1>
-            <div class="flex flex-wrap items-center justify-center md:justify-start gap-4">
-                <span class="px-3 py-1 glass rounded-lg text-xs font-bold text-slate-400 uppercase tracking-widest tracking-widest border border-white/10">Ultra HD</span>
-                <span class="px-3 py-1 glass rounded-lg text-xs font-bold text-slate-400 uppercase tracking-widest border border-white/10">Fast Streaming</span>
-                <div class="flex items-center gap-2 text-xs text-green-500 font-bold">
-                    <span class="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_#22c55e]"></span>
-                    Live Server
+      <div class="header-actions">
+        <button type="button" id="shortcutsOpenBtn" class="header-link header-link-hide-sm" aria-label="Keyboard shortcuts">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="2" y="6" width="20" height="12" rx="2"/>
+            <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
+          </svg>
+          Shortcuts
+        </button>
+        <a href="https://telegram.me/rickakhtar" class="header-link header-link-hide-sm">Support</a>
+        <a href="https://telegram.me/vlcbox" class="header-cta">Updates</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <!-- Cinema Player Stage -->
+    <section class="player-stage" aria-label="Media player">
+      <div id="playerShell" class="player-shell controls-visible{% if safe_tag == 'audio' %} is-audio{% endif %}">
+        {% if safe_tag == 'audio' %}
+        <audio id="mediaEl" preload="metadata" crossorigin="anonymous"></audio>
+        <div class="audio-backdrop" aria-hidden="true">
+          <div class="audio-disc">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+          </div>
+          <div class="audio-bars">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+        {% else %}
+        <video id="mediaEl" class="media-element" playsinline webkit-playsinline preload="metadata"></video>
+        <div class="poster-backdrop" aria-hidden="true"></div>
+        {% endif %}
+
+        <!-- Double-Tap / Surface Gesture Layer -->
+        <div class="gesture-layer" id="gestureLayer">
+          <div class="gesture-zone" id="gestureLeft">
+            <div class="seek-feedback" id="seekFeedbackLeft" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/>
+              </svg>
+              <span id="seekTextLeft">-10s</span>
+            </div>
+          </div>
+          <div class="gesture-zone" id="gestureRight">
+            <div class="seek-feedback" id="seekFeedbackRight" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M13 17l5-5-5-5M6 17l5-5-5-5"/>
+              </svg>
+              <span id="seekTextRight">+10s</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Overlay Bar -->
+        <div class="player-top-bar">
+          <div class="player-top-title">{{ file_name }}</div>
+          <span class="player-top-pill" id="playerTopBadge">VLCBOX</span>
+        </div>
+
+        <!-- Center Play / Buffering Overlay -->
+        <div class="center-overlay">
+          <button type="button" id="centerPlayBtn" class="center-play-btn" aria-label="Play media">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.14v14l11-7-11-7Z"/>
+            </svg>
+          </button>
+
+          <div class="buffer-indicator" role="status" aria-live="polite">
+            <div class="spinner" aria-hidden="true"></div>
+            <span class="buffer-label" id="bufferLabel">Buffering…</span>
+          </div>
+        </div>
+
+        <!-- Resume Toast -->
+        <div id="resumeToast" class="resume-toast" hidden>
+          <span id="resumeToastText">Resumed from 0:00</span>
+          <button type="button" id="startOverBtn" class="resume-toast-btn">Start over</button>
+          <button type="button" id="dismissResumeBtn" class="resume-toast-close" aria-label="Dismiss resume notice">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Error State Overlay -->
+        <div id="errorOverlay" class="error-overlay" role="alert" hidden>
+          <div class="error-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M12 8v5M12 16h.01"/>
+            </svg>
+          </div>
+          <h2 class="error-title" id="errorTitle">Playback Interrupted</h2>
+          <p class="error-message" id="errorMessage">We couldn't play this media stream in your browser.</p>
+          <div class="error-actions">
+            <button type="button" id="retryPlayBtn" class="error-btn error-btn-primary">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+              Retry Playback
+            </button>
+            <button type="button" id="errorVlcBtn" class="error-btn">Open in VLC</button>
+            <button type="button" id="errorDownloadBtn" class="error-btn">Download</button>
+          </div>
+        </div>
+
+        <!-- Bottom Player Controls -->
+        <div class="player-controls" id="playerControls">
+          <div
+            id="timelineWrap"
+            class="timeline-wrap"
+            role="slider"
+            tabindex="0"
+            aria-label="Seek timeline"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-valuetext="0:00 of 0:00"
+          >
+            <div class="timeline-track">
+              <div id="timelineBuffered" class="timeline-buffered"></div>
+              <div id="timelinePlayed" class="timeline-played"></div>
+            </div>
+            <div id="timelineThumb" class="timeline-thumb"></div>
+            <div id="timelineTooltip" class="timeline-tooltip">0:00</div>
+          </div>
+
+          <div class="controls-row">
+            <div class="controls-group">
+              <button type="button" id="playPauseBtn" class="ctrl-btn" aria-label="Play" aria-pressed="false">
+                <svg id="iconPlay" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5.14v14l11-7-11-7Z"/>
+                </svg>
+                <svg id="iconPause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+                  <path d="M6 5h4v14H6V5Zm8 0h4v14h-4V5Z"/>
+                </svg>
+              </button>
+
+              <button type="button" id="skipBackBtn" class="ctrl-btn" aria-label="Skip backward 10 seconds">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                  <path d="M3 3v5h5"/>
+                  <path d="M10.5 15V9.5l-1.5 1"/>
+                  <rect x="13" y="9.5" width="3" height="5.5" rx="1.2"/>
+                </svg>
+              </button>
+
+              <button type="button" id="skipForwardBtn" class="ctrl-btn" aria-label="Skip forward 10 seconds">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/>
+                  <path d="M21 3v5h-5"/>
+                  <path d="M9.5 15V9.5l-1.5 1"/>
+                  <rect x="12" y="9.5" width="3" height="5.5" rx="1.2"/>
+                </svg>
+              </button>
+
+              <div class="volume-group" id="volumeGroup">
+                <button type="button" id="muteBtn" class="ctrl-btn" aria-label="Mute" aria-pressed="false">
+                  <svg id="iconVolHigh" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M11 5 6 9H2v6h4l5 4V5Z"/>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                  </svg>
+                  <svg id="iconVolMute" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" hidden>
+                    <path d="M11 5 6 9H2v6h4l5 4V5Z"/>
+                    <path d="m22 9-6 6M16 9l6 6"/>
+                  </svg>
+                </button>
+                <div class="volume-slider-wrap" id="volumeSliderWrap">
+                  <input id="volumeRange" class="volume-range" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
                 </div>
-            </div>
-        </div>
+              </div>
 
-        <!-- Video Player -->
-        <div class="player-container mb-12">
-            <video id="player" class="player" playsinline controls data-poster="https://i.ibb.co/356f2g1J/photo-2026-02-12-22-08-21.jpg">
-                <source src="{{ file_url }}" type="video/mp4">
-            </video>
-        </div>
+              <div class="time-display" aria-label="Playback time">
+                <span id="currentTimeEl">0:00</span>
+                <span class="time-sep">/</span>
+                <span id="durationEl" class="time-duration">0:00</span>
+              </div>
+            </div>
 
-        <!-- External Players Grid -->
-        <div class="mb-16">
-            <h2 class="text-lg font-bold mb-6 flex items-center gap-3">
-                <svg class="w-5 h-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                Open in External Player
-            </h2>
-            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                <!-- VLC -->
-                <button onclick="vlc_player()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/e/e6/VLC_Icon.svg" class="w-10 h-10" alt="VLC">
-                    <span class="text-xs font-bold">VLC Player</span>
+            <div class="controls-group">
+              <!-- Audio Track Selector (shown only when >1 tracks exist) -->
+              <div class="menu-anchor" id="audioTrackWrap" hidden>
+                <button type="button" id="audioTrackBtn" class="ctrl-btn" aria-label="Audio tracks" aria-haspopup="menu" aria-expanded="false">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
+                    <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3v5ZM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3v5Z"/>
+                  </svg>
                 </button>
-                <!-- MX -->
-                <button onclick="mx_player()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3">
-                    <img src="https://vlcbox.v_vlcbox.li/assets/mx.png" class="w-10 h-10" onerror="this.src='https://i.ibb.co/L5QyZp0/mx.png'" alt="MX">
-                    <span class="text-xs font-bold">MX Player</span>
-                </button>
-                <!-- PlayIt -->
-                <button onclick="playit_player()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3">
-                    <img src="https://vlcbox.v_vlcbox.li/assets/playit.png" class="w-10 h-10" onerror="this.src='https://i.ibb.co/K2T3L0p/playit.png'" alt="PlayIt">
-                    <span class="text-xs font-bold">Play-It</span>
-                </button>
-                <!-- KM -->
-                <button onclick="km_player()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3">
-                    <img src="https://vlcbox.v_vlcbox.li/assets/km.png" class="w-10 h-10" onerror="this.src='https://i.ibb.co/0XgY1m0/km.png'" alt="KM">
-                    <span class="text-xs font-bold">KM Player</span>
-                </button>
-                <!-- S Player -->
-                <button onclick="s_player()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3">
-                    <img src="https://vlcbox.v_vlcbox.li/assets/splayer.png" class="w-10 h-10" onerror="this.src='https://i.ibb.co/wL8XG40/splayer.png'" alt="S Player">
-                    <span class="text-xs font-bold">S Player</span>
-                </button>
-                <!-- Download -->
-                <button onclick="Download()" class="external-btn p-4 rounded-2xl flex flex-col items-center gap-3 border-primary/30 bg-primary/5">
-                    <svg class="w-10 h-10 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a1 1 0 001 1h14a1 1 0 001-1v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                    <span class="text-xs font-bold text-primary">Download</span>
-                </button>
-            </div>
-        </div>
+                <div id="audioTrackMenu" class="player-menu" role="menu" aria-label="Audio track selection" hidden>
+                  <div class="menu-heading">Audio Track</div>
+                  <div id="audioTrackItems"></div>
+                </div>
+              </div>
 
-        <!-- Help Section -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div class="glass p-6 rounded-2xl border-l-4 border-accent">
-                <h3 class="text-sm font-bold text-accent mb-2 uppercase tracking-wide">Video Not Playing?</h3>
-                <p class="text-xs text-slate-400 leading-relaxed">
-                    Browser player may not support some video codecs. If it doesn't play, please use <b>External Players</b> like VLC or MX for a better experience.
-                </p>
-            </div>
-            <div class="glass p-6 rounded-2xl border-l-4 border-primary">
-                <h3 class="text-sm font-bold text-primary mb-2 uppercase tracking-wide">Report Issue</h3>
-                <p class="text-xs text-slate-400 leading-relaxed">
-                    Found a broken link or having playback issues? Contact our <a href="https://telegram.me/rickakhtar" class="text-primary font-bold underline">Support Team</a> immediately.
-                </p>
-            </div>
-        </div>
-    </main>
+              <!-- Subtitle Track Selector (shown only when tracks exist) -->
+              <div class="menu-anchor" id="subtitleWrap" hidden>
+                <button type="button" id="subtitleBtn" class="ctrl-btn" aria-label="Subtitles" aria-haspopup="menu" aria-expanded="false" aria-pressed="false">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="2" y="5" width="20" height="14" rx="2"/>
+                    <path d="M7 15h4M13 15h4M7 11h2M11 11h6"/>
+                  </svg>
+                </button>
+                <div id="subtitleMenu" class="player-menu" role="menu" aria-label="Subtitle selection" hidden>
+                  <div class="menu-heading">Subtitles</div>
+                  <div id="subtitleItems"></div>
+                </div>
+              </div>
 
-    <!-- Footer -->
-    <footer class="w-full py-12 px-8 mt-10 border-t border-white/5 bg-black/50">
-        <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-8">
-            <div class="text-center md:text-left">
-                <p class="text-slate-500 text-sm">&copy; 2026 VLCBox Enterprise. High Performance Streaming.</p>
-                <p class="text-[10px] text-slate-700 mt-1 uppercase tracking-widest font-bold">Cloud Delivery Network Cluster Alpha</p>
-            </div>
-            <div class="flex gap-4">
-                <a href="https://github.com/vlcbox" class="p-3 glass rounded-full hover:bg-white/10 transition-all">
-                    <svg class="w-5 h-5 fill-slate-400" viewBox="0 0 24 24"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-                </a>
-            </div>
-        </div>
-    </footer>
+              <!-- Playback Speed -->
+              <div class="menu-anchor">
+                <button type="button" id="speedBtn" class="ctrl-btn" aria-label="Playback speed" aria-haspopup="menu" aria-expanded="false">
+                  <span id="speedBadge" class="ctrl-badge-text">1x</span>
+                </button>
+                <div id="speedMenu" class="player-menu" role="menu" aria-label="Playback speed selection" hidden>
+                  <div class="menu-heading">Playback Speed</div>
+                  <div id="speedItems"></div>
+                </div>
+              </div>
 
-    <!-- Scripts -->
-    <script src="https://cdn.plyr.io/3.7.8/plyr.js"></script>
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const player = new Plyr('#player', {
-                controls: ['play-large', 'play', 'progress', 'current-time', 'duration', 'mute', 'volume', 'captions', 'settings', 'pip', 'airplay', 'fullscreen'],
-                tooltips: { controls: true, seek: true }
-            });
+              <!-- Picture-in-Picture (hidden if unsupported or audio-only) -->
+              <button type="button" id="pipBtn" class="ctrl-btn hide-xs" aria-label="Picture in Picture" aria-pressed="false" hidden>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2"/>
+                  <rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/>
+                </svg>
+              </button>
+
+              <!-- Fullscreen (video mode) -->
+              <button type="button" id="fullscreenBtn" class="ctrl-btn" aria-label="Enter fullscreen" aria-pressed="false"{% if safe_tag == 'audio' %} hidden{% endif %}>
+                <svg id="iconFsEnter" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>
+                </svg>
+                <svg id="iconFsExit" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" hidden>
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- File Info & Direct Actions -->
+    <section class="media-info-card" aria-label="Media information">
+      <div class="media-title-row">
+        <h1 class="media-title">{{ file_name }}</h1>
+        <div class="quick-actions">
+          <button type="button" id="copyLinkBtn" class="action-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            Copy URL
+          </button>
+          <a id="primaryDownloadBtn" href="{{ file_url }}" class="action-btn action-btn-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <path d="m7 10 5 5 5-5M12 15V3"/>
+            </svg>
+            Download ({{ safe_size }})
+          </a>
+        </div>
+      </div>
+
+      <div class="media-meta-row">
+        <span class="meta-chip">
+          <span class="meta-dot" aria-hidden="true"></span>
+          Direct Stream
+        </span>
+        <span class="meta-chip">{{ safe_size }}</span>
+        {% if safe_ext %}
+        <span class="meta-chip">{{ safe_ext }}</span>
+        {% endif %}
+        <span id="resolutionChip" class="meta-chip meta-chip-accent" hidden></span>
+      </div>
+    </section>
+
+    <!-- External Players & Download -->
+    <section class="section-block" aria-labelledby="extPlayersHeading">
+      <div class="section-header">
+        <h2 id="extPlayersHeading" class="section-title">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2" aria-hidden="true">
+            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>
+          </svg>
+          Open in External Player
+        </h2>
+        <span class="section-subtitle">Best for MKV, HEVC, or multi-audio files</span>
+      </div>
+
+      <div class="external-grid">
+        <button type="button" class="ext-card" data-player="vlc">
+          <span class="ext-icon" style="background: rgba(255, 136, 0, 0.16); color: #FF9500;" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2 6.5 18H4v2h16v-2h-2.5L12 2Zm0 5.5 2.4 7H9.6L12 7.5Z"/>
+            </svg>
+          </span>
+          <span class="ext-name">VLC Player</span>
+          <span class="ext-hint">Desktop & Mobile</span>
+        </button>
+
+        <button type="button" class="ext-card" data-player="mx">
+          <span class="ext-icon" style="background: rgba(56, 189, 248, 0.15); color: #38BDF8;" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5.5v13l10.5-6.5L8 5.5Z"/>
+            </svg>
+          </span>
+          <span class="ext-name">MX Player</span>
+          <span class="ext-hint">Android</span>
+        </button>
+
+        <button type="button" class="ext-card" data-player="km">
+          <span class="ext-icon" style="background: rgba(244, 114, 182, 0.15); color: #F472B6;" aria-hidden="true">KM</span>
+          <span class="ext-name">KMPlayer</span>
+          <span class="ext-hint">Android</span>
+        </button>
+
+        <button type="button" class="ext-card" data-player="playit">
+          <span class="ext-icon" style="background: rgba(34, 171, 189, 0.16); color: #2DD4BF;" aria-hidden="true">PI</span>
+          <span class="ext-name">PlayIt</span>
+          <span class="ext-hint">Android & iOS</span>
+        </button>
+
+        <button type="button" class="ext-card" data-player="splayer">
+          <span class="ext-icon" style="background: rgba(167, 139, 250, 0.16); color: #A78BFA;" aria-hidden="true">SP</span>
+          <span class="ext-name">S Player</span>
+          <span class="ext-hint">Android</span>
+        </button>
+
+        <button type="button" class="ext-card ext-card-download" data-player="download">
+          <span class="ext-icon" style="background: rgba(124, 92, 252, 0.25); color: #FFFFFF;" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <path d="m7 10 5 5 5-5M12 15V3"/>
+            </svg>
+          </span>
+          <span class="ext-name">Download</span>
+          <span class="ext-hint">{{ safe_size }}</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Help & Compatibility -->
+    <section class="support-grid" aria-label="Playback help">
+      <div class="info-card">
+        <h3>Codec Compatibility</h3>
+        <p>
+          Web browsers support MP4 (H.264/AAC) and WebM natively. If a file has no audio or fails to decode (such as HEVC/AC3 MKV), launch it in <strong>VLC</strong> or <strong>MX Player</strong> above or download the file directly.
+        </p>
+      </div>
+      <div class="info-card">
+        <h3>Need Assistance?</h3>
+        <p>
+          Having trouble with buffering or a broken link? Reach our <a href="https://telegram.me/rickakhtar">Support Team</a> or check <a href="https://telegram.me/vlcbox">@vlcbox</a> for updates.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>&copy; 2026 VLCBOX. Direct Telegram Media Streaming.</span>
+      <div class="footer-links">
+        <a href="https://t.me/vlcbox">Telegram Channel</a>
+        <a href="https://github.com/vlcbox">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Toast Banner -->
+  <div id="appToast" class="app-toast" role="status" aria-live="polite">
+    <span id="appToastText"></span>
+    <button type="button" id="appToastAction" class="app-toast-btn" hidden></button>
+  </div>
+
+  <!-- Keyboard Shortcuts Dialog -->
+  <dialog id="shortcutsDialog" class="shortcuts-dialog" aria-labelledby="shortcutsTitle">
+    <div class="dialog-head">
+      <h2 id="shortcutsTitle">Keyboard Shortcuts</h2>
+      <button type="button" id="shortcutsCloseBtn" class="dialog-close" aria-label="Close shortcuts dialog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <ul class="shortcuts-list">
+      <li><span>Play / Pause</span><span><kbd>Space</kbd> or <kbd>K</kbd></span></li>
+      <li><span>Skip backward 10s</span><span><kbd>J</kbd> or <kbd>←</kbd></span></li>
+      <li><span>Skip forward 10s</span><span><kbd>L</kbd> or <kbd>→</kbd></span></li>
+      <li><span>Volume up / down</span><span><kbd>↑</kbd> / <kbd>↓</kbd></span></li>
+      <li><span>Mute / Unmute</span><span><kbd>M</kbd></span></li>
+      <li><span>Fullscreen</span><span><kbd>F</kbd></span></li>
+      <li><span>Picture-in-Picture</span><span><kbd>P</kbd></span></li>
+      <li><span>Playback speed</span><span><kbd>&lt;</kbd> / <kbd>&gt;</kbd></span></li>
+      <li><span>Jump to 0%–90%</span><span><kbd>0</kbd> – <kbd>9</kbd></span></li>
+    </ul>
+  </dialog>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const CONFIG = {
+        mediaTag: {{ safe_tag | tojson }},
+        mimeType: {{ safe_mime | tojson }},
+        fileName: {{ file_name | tojson }},
+        fileUniqueId: {{ safe_uid | tojson }},
+        relativePath: {{ safe_path | tojson }},
+        fallbackFileUrl: {{ file_url | tojson }}
+      };
+
+      // Resolve URLs relative to the active origin when stream_path is available so
+      // local/reverse-proxy/production deployments all stream from the same server.
+      const basePath = CONFIG.relativePath
+        ? new URL(CONFIG.relativePath, window.location.href).href
+        : (CONFIG.fallbackFileUrl || window.location.href.replace('/watch/', '/'));
+
+      const streamUrlObj = new URL(basePath);
+      streamUrlObj.searchParams.set('inline', '1');
+      const STREAM_URL = streamUrlObj.href;
+
+      const downloadUrlObj = new URL(basePath);
+      const DOWNLOAD_URL = downloadUrlObj.href;
+
+      const media = document.getElementById('mediaEl');
+      const shell = document.getElementById('playerShell');
+      const primaryDownloadBtn = document.getElementById('primaryDownloadBtn');
+      if (primaryDownloadBtn) primaryDownloadBtn.href = DOWNLOAD_URL;
+
+      // Set src directly on the media element so error events always fire on the media
+      // element itself (single <source> errors do not bubble) and MKV containers sniff cleanly.
+      media.src = STREAM_URL;
+
+      // DOM References
+      const centerPlayBtn = document.getElementById('centerPlayBtn');
+      const playPauseBtn = document.getElementById('playPauseBtn');
+      const iconPlay = document.getElementById('iconPlay');
+      const iconPause = document.getElementById('iconPause');
+      const skipBackBtn = document.getElementById('skipBackBtn');
+      const skipForwardBtn = document.getElementById('skipForwardBtn');
+      const muteBtn = document.getElementById('muteBtn');
+      const iconVolHigh = document.getElementById('iconVolHigh');
+      const iconVolMute = document.getElementById('iconVolMute');
+      const volumeSliderWrap = document.getElementById('volumeSliderWrap');
+      const volumeRange = document.getElementById('volumeRange');
+      const currentTimeEl = document.getElementById('currentTimeEl');
+      const durationEl = document.getElementById('durationEl');
+      const timelineWrap = document.getElementById('timelineWrap');
+      const timelineBuffered = document.getElementById('timelineBuffered');
+      const timelinePlayed = document.getElementById('timelinePlayed');
+      const timelineThumb = document.getElementById('timelineThumb');
+      const timelineTooltip = document.getElementById('timelineTooltip');
+      const speedBtn = document.getElementById('speedBtn');
+      const speedBadge = document.getElementById('speedBadge');
+      const speedMenu = document.getElementById('speedMenu');
+      const speedItems = document.getElementById('speedItems');
+      const subtitleWrap = document.getElementById('subtitleWrap');
+      const subtitleBtn = document.getElementById('subtitleBtn');
+      const subtitleMenu = document.getElementById('subtitleMenu');
+      const subtitleItems = document.getElementById('subtitleItems');
+      const audioTrackWrap = document.getElementById('audioTrackWrap');
+      const audioTrackBtn = document.getElementById('audioTrackBtn');
+      const audioTrackMenu = document.getElementById('audioTrackMenu');
+      const audioTrackItems = document.getElementById('audioTrackItems');
+      const pipBtn = document.getElementById('pipBtn');
+      const fullscreenBtn = document.getElementById('fullscreenBtn');
+      const iconFsEnter = document.getElementById('iconFsEnter');
+      const iconFsExit = document.getElementById('iconFsExit');
+      const gestureLeft = document.getElementById('gestureLeft');
+      const gestureRight = document.getElementById('gestureRight');
+      const seekFeedbackLeft = document.getElementById('seekFeedbackLeft');
+      const seekFeedbackRight = document.getElementById('seekFeedbackRight');
+      const seekTextLeft = document.getElementById('seekTextLeft');
+      const seekTextRight = document.getElementById('seekTextRight');
+      const resumeToast = document.getElementById('resumeToast');
+      const resumeToastText = document.getElementById('resumeToastText');
+      const startOverBtn = document.getElementById('startOverBtn');
+      const dismissResumeBtn = document.getElementById('dismissResumeBtn');
+      const errorOverlay = document.getElementById('errorOverlay');
+      const errorTitle = document.getElementById('errorTitle');
+      const errorMessage = document.getElementById('errorMessage');
+      const retryPlayBtn = document.getElementById('retryPlayBtn');
+      const errorVlcBtn = document.getElementById('errorVlcBtn');
+      const errorDownloadBtn = document.getElementById('errorDownloadBtn');
+      const bufferLabel = document.getElementById('bufferLabel');
+      const resolutionChip = document.getElementById('resolutionChip');
+      const playerTopBadge = document.getElementById('playerTopBadge');
+      const copyLinkBtn = document.getElementById('copyLinkBtn');
+      const appToast = document.getElementById('appToast');
+      const appToastText = document.getElementById('appToastText');
+      const appToastAction = document.getElementById('appToastAction');
+      const shortcutsDialog = document.getElementById('shortcutsDialog');
+      const shortcutsOpenBtn = document.getElementById('shortcutsOpenBtn');
+      const shortcutsCloseBtn = document.getElementById('shortcutsCloseBtn');
+
+      const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+      const STORAGE_PREFIX = 'vlcbox_';
+      const POS_KEY = `${STORAGE_PREFIX}pos_${CONFIG.fileUniqueId}`;
+      const SPEED_KEY = `${STORAGE_PREFIX}speed`;
+      const VOL_KEY = `${STORAGE_PREFIX}volume`;
+      const MUTE_KEY = `${STORAGE_PREFIX}muted`;
+
+      let hideTimer = null;
+      let stallTimer = null;
+      let toastTimer = null;
+      let isScrubbing = false;
+      let userHasPlayed = false;
+      let lastSavedAt = 0;
+      let resumeAttempted = false;
+      let retryTargetTime = 0;
+
+      // Safe localStorage helpers
+      function readStore(key, fallback = null) {
+        try {
+          const val = window.localStorage.getItem(key);
+          return val !== null ? val : fallback;
+        } catch {
+          return fallback;
+        }
+      }
+
+      function writeStore(key, value) {
+        try {
+          window.localStorage.setItem(key, value);
+        } catch {
+          // Ignore storage quota or private mode restrictions
+        }
+      }
+
+      function removeStore(key) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore
+        }
+      }
+
+      function formatTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return '0:00';
+        const total = Math.floor(sec);
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+        const ss = String(s).padStart(2, '0');
+        return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+      }
+
+      function showAppToast(message, actionLabel = '', onAction = null, duration = 3600) {
+        clearTimeout(toastTimer);
+        appToastText.textContent = message;
+        if (actionLabel && onAction) {
+          appToastAction.textContent = actionLabel;
+          appToastAction.hidden = false;
+          appToastAction.onclick = () => {
+            onAction();
+            appToast.classList.remove('is-visible');
+          };
+        } else {
+          appToastAction.hidden = true;
+          appToastAction.onclick = null;
+        }
+        appToast.classList.add('is-visible');
+        toastTimer = setTimeout(() => {
+          appToast.classList.remove('is-visible');
+        }, duration);
+      }
+
+      // Controls auto-hide management
+      function isAnyMenuOpen() {
+        return !speedMenu.hidden || !subtitleMenu.hidden || !audioTrackMenu.hidden;
+      }
+
+      function showControls(autoHide = true) {
+        shell.classList.add('controls-visible');
+        shell.classList.remove('hide-cursor');
+        clearTimeout(hideTimer);
+        if (autoHide && !media.paused && !isScrubbing && !isAnyMenuOpen() && !shell.classList.contains('has-error')) {
+          hideTimer = setTimeout(() => {
+            if (!media.paused && !isScrubbing && !isAnyMenuOpen()) {
+              shell.classList.remove('controls-visible');
+              if (document.fullscreenElement === shell) {
+                shell.classList.add('hide-cursor');
+              }
+            }
+          }, 2800);
+        }
+      }
+
+      function hideControlsNow() {
+        clearTimeout(hideTimer);
+        if (!media.paused && !isAnyMenuOpen()) {
+          shell.classList.remove('controls-visible');
+        }
+      }
+
+      function closeAllMenus(except = null) {
+        const pairs = [
+          [speedMenu, speedBtn],
+          [subtitleMenu, subtitleBtn],
+          [audioTrackMenu, audioTrackBtn],
+        ];
+        for (const [menu, btn] of pairs) {
+          if (menu !== except) {
+            menu.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+          }
+        }
+      }
+
+      function toggleMenu(menu, btn) {
+        const opening = menu.hidden;
+        closeAllMenus(opening ? menu : null);
+        menu.hidden = !opening;
+        btn.setAttribute('aria-expanded', String(opening));
+        showControls(true);
+      }
+
+      // Play / Pause
+      async function togglePlay() {
+        if (shell.classList.contains('has-error')) return;
+        if (media.paused || media.ended) {
+          userHasPlayed = true;
+          try {
+            await media.play();
+          } catch (err) {
+            if (err && err.name !== 'AbortError') {
+              console.warn('Playback start failed:', err);
+            }
+          }
+        } else {
+          media.pause();
+        }
+      }
+
+      function setHidden(el, hide) {
+        if (!el) return;
+        el.toggleAttribute('hidden', Boolean(hide));
+      }
+
+      function updatePlayState() {
+        const playing = !media.paused && !media.ended;
+        shell.classList.toggle('is-playing', playing);
+        setHidden(iconPlay, playing);
+        setHidden(iconPause, !playing);
+        playPauseBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+        playPauseBtn.setAttribute('aria-pressed', String(playing));
+        centerPlayBtn.setAttribute('aria-label', playing ? 'Pause media' : 'Play media');
+        if (playing) {
+          showControls(true);
+        } else {
+          clearTimeout(hideTimer);
+          shell.classList.add('controls-visible');
+          shell.classList.remove('hide-cursor');
+        }
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+        }
+      }
+
+      function seekBy(delta) {
+        const duration = Number.isFinite(media.duration) ? media.duration : 0;
+        const target = Math.max(0, Math.min(duration || (media.currentTime + delta), media.currentTime + delta));
+        media.currentTime = target;
+        updateTimelineUI();
+        showControls(true);
+      }
+
+      // Timeline & Buffering UI
+      function updateTimelineUI() {
+        const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
+        const current = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+        const pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
+
+        timelinePlayed.style.width = `${pct}%`;
+        timelineThumb.style.left = `${pct}%`;
+        currentTimeEl.textContent = formatTime(current);
+        durationEl.textContent = formatTime(duration);
+
+        timelineWrap.setAttribute('aria-valuemax', String(Math.round(duration || 100)));
+        timelineWrap.setAttribute('aria-valuenow', String(Math.round(current)));
+        timelineWrap.setAttribute('aria-valuetext', `${formatTime(current)} of ${formatTime(duration)}`);
+      }
+
+      function updateBufferedUI() {
+        const duration = media.duration;
+        if (!Number.isFinite(duration) || duration <= 0 || !media.buffered.length) return;
+        let maxEnd = 0;
+        const t = media.currentTime;
+        for (let i = 0; i < media.buffered.length; i++) {
+          if (media.buffered.start(i) <= t + 1 && media.buffered.end(i) > maxEnd) {
+            maxEnd = media.buffered.end(i);
+          }
+        }
+        if (maxEnd === 0) {
+          maxEnd = media.buffered.end(media.buffered.length - 1);
+        }
+        const pct = Math.min(100, Math.max(0, (maxEnd / duration) * 100));
+        timelineBuffered.style.width = `${pct}%`;
+      }
+
+      function getTimelineRatio(clientX) {
+        const rect = timelineWrap.getBoundingClientRect();
+        if (!rect.width) return 0;
+        return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      }
+
+      timelineWrap.addEventListener('pointerdown', (e) => {
+        if (!Number.isFinite(media.duration) || media.duration <= 0) return;
+        isScrubbing = true;
+        timelineWrap.classList.add('is-scrubbing');
+        timelineWrap.setPointerCapture(e.pointerId);
+        const ratio = getTimelineRatio(e.clientX);
+        const target = ratio * media.duration;
+        media.currentTime = target;
+        updateTimelineTooltip(ratio, target);
+        updateTimelineUI();
+        showControls(false);
+      });
+
+      timelineWrap.addEventListener('pointermove', (e) => {
+        if (!Number.isFinite(media.duration) || media.duration <= 0) return;
+        const ratio = getTimelineRatio(e.clientX);
+        const target = ratio * media.duration;
+        updateTimelineTooltip(ratio, target);
+        if (isScrubbing) {
+          media.currentTime = target;
+          updateTimelineUI();
+        }
+      });
+
+      function endScrub(e) {
+        if (!isScrubbing) return;
+        isScrubbing = false;
+        timelineWrap.classList.remove('is-scrubbing');
+        if (e && timelineWrap.hasPointerCapture && timelineWrap.hasPointerCapture(e.pointerId)) {
+          timelineWrap.releasePointerCapture(e.pointerId);
+        }
+        showControls(true);
+      }
+
+      timelineWrap.addEventListener('pointerup', endScrub);
+      timelineWrap.addEventListener('pointercancel', endScrub);
+      timelineWrap.addEventListener('pointerleave', () => {
+        if (!isScrubbing) timelineTooltip.classList.remove('is-active');
+      });
+
+      timelineWrap.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          seekBy(-10);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          seekBy(10);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          media.currentTime = 0;
+        } else if (e.key === 'End' && Number.isFinite(media.duration)) {
+          e.preventDefault();
+          media.currentTime = media.duration;
+        }
+      });
+
+      function updateTimelineTooltip(ratio, timeSeconds) {
+        const clampedPct = Math.min(96, Math.max(4, ratio * 100));
+        timelineTooltip.style.left = `${clampedPct}%`;
+        timelineTooltip.textContent = formatTime(timeSeconds);
+        timelineTooltip.classList.add('is-active');
+      }
+
+      // Volume & Mute (feature-aware for iOS hardware-locked volume)
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS) {
+        volumeSliderWrap.hidden = true;
+      }
+
+      function applySavedVolume() {
+        const savedVol = parseFloat(readStore(VOL_KEY, '1'));
+        const savedMute = readStore(MUTE_KEY, 'false') === 'true';
+        if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1) {
+          media.volume = savedVol;
+          volumeRange.value = String(savedVol);
+        }
+        media.muted = savedMute;
+        updateVolumeUI();
+      }
+
+      function updateVolumeUI() {
+        const muted = media.muted || media.volume === 0;
+        setHidden(iconVolHigh, muted);
+        setHidden(iconVolMute, !muted);
+        muteBtn.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+        muteBtn.setAttribute('aria-pressed', String(muted));
+        volumeRange.value = muted ? '0' : String(media.volume);
+      }
+
+      muteBtn.addEventListener('click', () => {
+        media.muted = !media.muted;
+        if (!media.muted && media.volume === 0) {
+          media.volume = 0.7;
+          writeStore(VOL_KEY, '0.7');
+        }
+        writeStore(MUTE_KEY, String(media.muted));
+        updateVolumeUI();
+        showControls(true);
+      });
+
+      volumeRange.addEventListener('input', () => {
+        const val = parseFloat(volumeRange.value);
+        media.volume = val;
+        media.muted = val === 0;
+        writeStore(VOL_KEY, String(val));
+        writeStore(MUTE_KEY, String(media.muted));
+        updateVolumeUI();
+        showControls(true);
+      });
+
+      // Playback Speed Menu
+      function setPlaybackSpeed(rate) {
+        media.playbackRate = rate;
+        speedBadge.textContent = `${rate}x`;
+        writeStore(SPEED_KEY, String(rate));
+        for (const item of speedItems.querySelectorAll('.menu-item')) {
+          item.setAttribute('aria-checked', String(parseFloat(item.dataset.rate) === rate));
+        }
+      }
+
+      function buildSpeedMenu() {
+        const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+        for (const rate of SPEEDS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'menu-item';
+          btn.setAttribute('role', 'menuitemradio');
+          btn.dataset.rate = String(rate);
+          btn.innerHTML = `<span>${rate === 1 ? '1x (Normal)' : rate + 'x'}</span>${checkSvg}`;
+          btn.addEventListener('click', () => {
+            setPlaybackSpeed(rate);
+            closeAllMenus();
+            showControls(true);
+          });
+          speedItems.appendChild(btn);
+        }
+        const savedRate = parseFloat(readStore(SPEED_KEY, '1'));
+        setPlaybackSpeed(SPEEDS.includes(savedRate) ? savedRate : 1);
+      }
+
+      speedBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMenu(speedMenu, speedBtn);
+      });
+
+      // Subtitle Tracks (shown ONLY when textTracks actually exist)
+      function syncSubtitleMenu() {
+        const tracks = media.textTracks;
+        const captionTracks = [];
+        if (tracks) {
+          for (let i = 0; i < tracks.length; i++) {
+            const t = tracks[i];
+            if (['subtitles', 'captions'].includes(t.kind)) {
+              captionTracks.push({ index: i, track: t });
+            }
+          }
+        }
+
+        if (captionTracks.length === 0) {
+          subtitleWrap.hidden = true;
+          return;
+        }
+
+        subtitleWrap.hidden = false;
+        subtitleItems.innerHTML = '';
+        const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+        const anyShowing = captionTracks.some(item => item.track.mode === 'showing');
+        subtitleBtn.setAttribute('aria-pressed', String(anyShowing));
+
+        const offBtn = document.createElement('button');
+        offBtn.type = 'button';
+        offBtn.className = 'menu-item';
+        offBtn.setAttribute('role', 'menuitemradio');
+        offBtn.setAttribute('aria-checked', String(!anyShowing));
+        offBtn.innerHTML = `<span>Off</span>${checkSvg}`;
+        offBtn.addEventListener('click', () => {
+          captionTracks.forEach(item => { item.track.mode = 'disabled'; });
+          syncSubtitleMenu();
+          closeAllMenus();
         });
+        subtitleItems.appendChild(offBtn);
 
-        // Intent Link Logic
-        const Link = window.location.href.replace("/watch/", "/");
+        captionTracks.forEach(({ track }, idx) => {
+          const label = track.label || track.language || `Track ${idx + 1}`;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'menu-item';
+          btn.setAttribute('role', 'menuitemradio');
+          btn.setAttribute('aria-checked', String(track.mode === 'showing'));
+          btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
+          btn.addEventListener('click', () => {
+            captionTracks.forEach(item => {
+              item.track.mode = item.track === track ? 'showing' : 'disabled';
+            });
+            syncSubtitleMenu();
+            closeAllMenus();
+          });
+          subtitleItems.appendChild(btn);
+        });
+      }
 
-        function vlc_player() { window.location.href = `vlc://${Link}`; }
-        function mx_player() { window.location.href = `intent:${Link}#Intent;package=com.mxtech.videoplayer.ad;end`; }
-        function playit_player() { window.location.href = `playit://playerv2/video?url=${Link}`; }
-        function s_player() { window.location.href = `intent:${Link}#Intent;action=com.young.simple.player.playback_online;package=com.young.simple.player;end`; }
-        function km_player() { window.location.href = `intent:${Link}#Intent;package=com.kmplayer;end`; }
-        function hd_player() { window.location.href = `intent:${Link}#Intent;package=uplayer.video.player;end`; }
-        function Download() { window.location.href = Link; }
+      if (media.textTracks) {
+        media.textTracks.addEventListener('addtrack', syncSubtitleMenu);
+        media.textTracks.addEventListener('removetrack', syncSubtitleMenu);
+        media.textTracks.addEventListener('change', syncSubtitleMenu);
+      }
 
-        // Disable Inspect
-        document.addEventListener("contextmenu", e => e.preventDefault());
-        document.onkeydown = e => {
-            if(e.keyCode == 123 || (e.ctrlKey && e.shiftKey && e.keyCode == 73)) return false;
+      subtitleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMenu(subtitleMenu, subtitleBtn);
+      });
+
+      // Audio Tracks (shown ONLY when media.audioTracks is supported & >1 track)
+      function syncAudioTracksMenu() {
+        const tracks = media.audioTracks;
+        if (!tracks || tracks.length <= 1) {
+          audioTrackWrap.hidden = true;
+          return;
+        }
+        audioTrackWrap.hidden = false;
+        audioTrackItems.innerHTML = '';
+        const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+        for (let i = 0; i < tracks.length; i++) {
+          const track = tracks[i];
+          const label = track.label || track.language || `Audio ${i + 1}`;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'menu-item';
+          btn.setAttribute('role', 'menuitemradio');
+          btn.setAttribute('aria-checked', String(Boolean(track.enabled)));
+          btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
+          btn.addEventListener('click', () => {
+            for (let j = 0; j < tracks.length; j++) {
+              tracks[j].enabled = j === i;
+            }
+            syncAudioTracksMenu();
+            closeAllMenus();
+          });
+          audioTrackItems.appendChild(btn);
+        }
+      }
+
+      if (media.audioTracks) {
+        media.audioTracks.addEventListener('addtrack', syncAudioTracksMenu);
+        media.audioTracks.addEventListener('removetrack', syncAudioTracksMenu);
+        media.audioTracks.addEventListener('change', syncAudioTracksMenu);
+      }
+
+      audioTrackBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMenu(audioTrackMenu, audioTrackBtn);
+      });
+
+      // Picture-in-Picture (only when truly supported for video)
+      function initPipSupport() {
+        if (CONFIG.mediaTag === 'audio') return;
+        const standardPip = Boolean(document.pictureInPictureEnabled && !media.disablePictureInPicture);
+        const webkitPip = typeof media.webkitSupportsPresentationMode === 'function' &&
+          media.webkitSupportsPresentationMode('picture-in-picture');
+
+        if (!standardPip && !webkitPip) {
+          pipBtn.hidden = true;
+          return;
+        }
+
+        pipBtn.hidden = false;
+        pipBtn.addEventListener('click', togglePip);
+
+        media.addEventListener('enterpictureinpicture', () => {
+          pipBtn.setAttribute('aria-pressed', 'true');
+        });
+        media.addEventListener('leavepictureinpicture', () => {
+          pipBtn.setAttribute('aria-pressed', 'false');
+        });
+      }
+
+      async function togglePip() {
+        if (CONFIG.mediaTag === 'audio' || pipBtn.hidden) return;
+        try {
+          if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+          } else if (typeof media.requestPictureInPicture === 'function') {
+            await media.requestPictureInPicture();
+          } else if (typeof media.webkitSetPresentationMode === 'function') {
+            const nextMode = media.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+            media.webkitSetPresentationMode(nextMode);
+          }
+        } catch (err) {
+          showAppToast('Picture-in-Picture is unavailable until video metadata loads.');
+        }
+      }
+
+      // Fullscreen
+      function updateFullscreenUI() {
+        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        setHidden(iconFsEnter, isFs);
+        setHidden(iconFsExit, !isFs);
+        fullscreenBtn.setAttribute('aria-label', isFs ? 'Exit fullscreen' : 'Enter fullscreen');
+        fullscreenBtn.setAttribute('aria-pressed', String(isFs));
+      }
+
+      async function toggleFullscreen() {
+        if (CONFIG.mediaTag === 'audio') return;
+        try {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            if (document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+              document.webkitExitFullscreen();
+            }
+          } else if (shell.requestFullscreen) {
+            await shell.requestFullscreen();
+          } else if (shell.webkitRequestFullscreen) {
+            shell.webkitRequestFullscreen();
+          } else if (typeof media.webkitEnterFullscreen === 'function') {
+            media.webkitEnterFullscreen();
+          }
+        } catch (err) {
+          if (typeof media.webkitEnterFullscreen === 'function') {
+            media.webkitEnterFullscreen();
+          }
+        }
+      }
+
+      fullscreenBtn.addEventListener('click', toggleFullscreen);
+      document.addEventListener('fullscreenchange', updateFullscreenUI);
+      document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
+
+      // Resume Playback Position
+      function savePlaybackPosition() {
+        const duration = media.duration;
+        const current = media.currentTime;
+        if (!Number.isFinite(duration) || duration < 30 || !Number.isFinite(current)) return;
+        if (current < 5 || current >= duration - 10) {
+          removeStore(POS_KEY);
+          return;
+        }
+        writeStore(POS_KEY, JSON.stringify({ time: Math.floor(current), updatedAt: Date.now() }));
+      }
+
+      function restorePlaybackPosition() {
+        if (resumeAttempted) return;
+        resumeAttempted = true;
+        const raw = readStore(POS_KEY);
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          const saved = Number(parsed && parsed.time);
+          if (Number.isFinite(saved) && saved > 5 && Number.isFinite(media.duration) && saved < media.duration - 10) {
+            media.currentTime = saved;
+            resumeToastText.textContent = `Resumed from ${formatTime(saved)}`;
+            resumeToast.hidden = false;
+            setTimeout(() => { resumeToast.hidden = true; }, 8000);
+          }
+        } catch {
+          removeStore(POS_KEY);
+        }
+      }
+
+      startOverBtn.addEventListener('click', () => {
+        media.currentTime = 0;
+        removeStore(POS_KEY);
+        resumeToast.hidden = true;
+        if (media.paused) togglePlay();
+      });
+
+      dismissResumeBtn.addEventListener('click', () => {
+        resumeToast.hidden = true;
+      });
+
+      // Double-tap Left / Right & Tap-to-Show Controls on Mobile
+      let lastTapTime = 0;
+      let lastTapSide = null;
+      let singleTapTimer = null;
+      let accumulatedSeek = 0;
+      let seekVisualTimer = null;
+
+      function triggerDoubleTapSeek(side) {
+        const delta = side === 'left' ? -10 : 10;
+        accumulatedSeek += delta;
+        seekBy(delta);
+
+        const el = side === 'left' ? seekFeedbackLeft : seekFeedbackRight;
+        const label = side === 'left' ? seekTextLeft : seekTextRight;
+        label.textContent = accumulatedSeek > 0 ? `+${accumulatedSeek}s` : `${accumulatedSeek}s`;
+        el.classList.add('is-visible');
+
+        clearTimeout(seekVisualTimer);
+        seekVisualTimer = setTimeout(() => {
+          el.classList.remove('is-visible');
+          accumulatedSeek = 0;
+        }, 650);
+      }
+
+      function handleZonePointerUp(side, e) {
+        // Ignore clicks on buttons/menus/controls
+        if (e.target.closest('.player-controls, .center-play-btn, .resume-toast, .error-overlay, .player-top-bar')) {
+          return;
+        }
+        const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+        const now = Date.now();
+        const isDoubleTap = (now - lastTapTime < 310) && lastTapSide === side;
+
+        if (isDoubleTap) {
+          clearTimeout(singleTapTimer);
+          lastTapTime = now;
+          triggerDoubleTapSeek(side);
+          return;
+        }
+
+        lastTapTime = now;
+        lastTapSide = side;
+
+        if (isTouch) {
+          clearTimeout(singleTapTimer);
+          singleTapTimer = setTimeout(() => {
+            if (isAnyMenuOpen()) {
+              closeAllMenus();
+              return;
+            }
+            if (shell.classList.contains('controls-visible') && !media.paused) {
+              hideControlsNow();
+            } else {
+              showControls(true);
+            }
+          }, 260);
+        } else {
+          // Desktop mouse click toggles menu dismissal or play/pause
+          if (isAnyMenuOpen()) {
+            closeAllMenus();
+            return;
+          }
+          clearTimeout(singleTapTimer);
+          singleTapTimer = setTimeout(() => {
+            togglePlay();
+          }, 180);
+        }
+      }
+
+      gestureLeft.addEventListener('pointerup', (e) => handleZonePointerUp('left', e));
+      gestureRight.addEventListener('pointerup', (e) => handleZonePointerUp('right', e));
+
+      // Desktop double-click for fullscreen
+      gestureLeft.addEventListener('dblclick', (e) => {
+        if (e.pointerType !== 'touch') toggleFullscreen();
+      });
+      gestureRight.addEventListener('dblclick', (e) => {
+        if (e.pointerType !== 'touch') toggleFullscreen();
+      });
+
+      shell.addEventListener('mousemove', () => {
+        if (!media.paused) showControls(true);
+      });
+
+      shell.addEventListener('mouseleave', () => {
+        if (!media.paused && !isScrubbing && !isAnyMenuOpen()) {
+          hideControlsNow();
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.menu-anchor')) {
+          closeAllMenus();
+        }
+      });
+
+      // Buffering & Error States
+      function setBuffering(active, label = 'Buffering…') {
+        shell.classList.toggle('is-buffering', active);
+        bufferLabel.textContent = label;
+      }
+
+      function showError(title, message) {
+        clearTimeout(stallTimer);
+        setBuffering(false);
+        shell.classList.add('has-error');
+        errorTitle.textContent = title;
+        errorMessage.textContent = message;
+        errorOverlay.hidden = false;
+      }
+
+      function clearError() {
+        shell.classList.remove('has-error');
+        errorOverlay.hidden = true;
+      }
+
+      async function diagnoseMediaError() {
+        const err = media.error;
+        if (!navigator.onLine) {
+          showError(
+            'You Are Offline',
+            'Your internet connection was interrupted. Reconnect to the internet and retry playback.'
+          );
+          return;
+        }
+
+        // Probe endpoint status with HEAD when playback fails so 403/404/5xx get accurate messages
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(STREAM_URL, { method: 'HEAD', signal: controller.signal });
+          clearTimeout(timeoutId);
+
+          if (res.status === 403) {
+            showError(
+              'Invalid or Expired Link',
+              'This streaming link failed security validation or has expired. Request a new link from the bot.'
+            );
+            return;
+          }
+          if (res.status === 404 || res.status === 410) {
+            showError(
+              'Media Unavailable',
+              'This file could not be found on the server or was removed.'
+            );
+            return;
+          }
+          if (res.status >= 500) {
+            showError(
+              'Streaming Server Error',
+              'The Telegram streaming server returned an error. Please retry in a moment.'
+            );
+            return;
+          }
+        } catch {
+          if (err && err.code === MediaError.MEDIA_ERR_NETWORK) {
+            showError(
+              'Network Connection Interrupted',
+              'Unable to reach the streaming server. Check your connection and retry.'
+            );
+            return;
+          }
+        }
+
+        if (!err) {
+          showError('Playback Error', 'An unexpected error interrupted media playback.');
+          return;
+        }
+
+        switch (err.code) {
+          case MediaError.MEDIA_ERR_NETWORK:
+            showError(
+              'Network Connection Interrupted',
+              'Streaming stalled due to a network drop. Retry to resume from your last position.'
+            );
+            break;
+          case MediaError.MEDIA_ERR_DECODE:
+          case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+            showError(
+              'Unsupported Format or Codec',
+              'Your browser cannot decode this video/audio format natively. Open it in VLC or MX Player, or download the file.'
+            );
+            break;
+          case MediaError.MEDIA_ERR_ABORTED:
+            showError(
+              'Playback Aborted',
+              'Loading was cancelled before playback could begin. Click Retry to load again.'
+            );
+            break;
+          default:
+            showError(
+              'Playback Failed',
+              'Something went wrong playing this stream. Try retrying or using an external player.'
+            );
+        }
+      }
+
+      retryPlayBtn.addEventListener('click', () => {
+        const resumeAt = Number.isFinite(media.currentTime) && media.currentTime > 0
+          ? media.currentTime
+          : retryTargetTime;
+        retryTargetTime = resumeAt;
+        userHasPlayed = true;
+        clearError();
+        setBuffering(true, 'Reconnecting…');
+        media.load();
+        const onReady = () => {
+          if (retryTargetTime > 0 && Number.isFinite(media.duration) && retryTargetTime < media.duration) {
+            media.currentTime = retryTargetTime;
+          }
+          setBuffering(false);
+          media.play().catch(() => {});
         };
+        media.addEventListener('loadedmetadata', onReady, { once: true });
+      });
 
-        // Truncate Text
-        const titleEl = document.getElementById('myDiv');
-        if(titleEl.innerText.length > 80) titleEl.innerText = titleEl.innerText.slice(0, 80) + "...";
-    </script>
+      // Media Element Events
+      media.addEventListener('loadedmetadata', () => {
+        updateTimelineUI();
+        updateBufferedUI();
+        restorePlaybackPosition();
+        syncSubtitleMenu();
+        syncAudioTracksMenu();
+
+        if (CONFIG.mediaTag === 'video' && media.videoWidth && media.videoHeight) {
+          const h = media.videoHeight;
+          const label = h >= 2160 ? '4K UHD' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p HD' : h >= 720 ? '720p HD' : `${h}p`;
+          resolutionChip.textContent = `${label} (${media.videoWidth}×${media.videoHeight})`;
+          resolutionChip.hidden = false;
+          playerTopBadge.textContent = label;
+        }
+
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: CONFIG.fileName,
+            artist: 'VLCBOX Stream',
+          });
+          navigator.mediaSession.setActionHandler('play', () => media.play());
+          navigator.mediaSession.setActionHandler('pause', () => media.pause());
+          navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-10));
+          navigator.mediaSession.setActionHandler('seekforward', () => seekBy(10));
+          navigator.mediaSession.setActionHandler('seekto', (details) => {
+            if (Number.isFinite(details.seekTime)) media.currentTime = details.seekTime;
+          });
+        }
+      });
+
+      media.addEventListener('loadeddata', () => {
+        shell.classList.add('has-frame');
+        setBuffering(false);
+      });
+
+      media.addEventListener('canplay', () => {
+        clearTimeout(stallTimer);
+        setBuffering(false);
+      });
+
+      media.addEventListener('play', updatePlayState);
+
+      media.addEventListener('playing', () => {
+        clearTimeout(stallTimer);
+        clearError();
+        shell.classList.add('has-frame');
+        setBuffering(false);
+        updatePlayState();
+      });
+
+      media.addEventListener('pause', () => {
+        clearTimeout(stallTimer);
+        setBuffering(false);
+        updatePlayState();
+        savePlaybackPosition();
+      });
+
+      media.addEventListener('waiting', () => {
+        if (userHasPlayed && !media.paused) {
+          setBuffering(true, 'Buffering…');
+          clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => {
+            if (!media.paused && media.readyState < 3) {
+              bufferLabel.textContent = 'Slow connection — still buffering…';
+            }
+          }, 8000);
+        }
+      });
+
+      media.addEventListener('stalled', () => {
+        if (userHasPlayed && !media.paused && media.readyState < 3) {
+          setBuffering(true, 'Network slow — buffering…');
+        }
+      });
+
+      media.addEventListener('timeupdate', () => {
+        if (!isScrubbing) updateTimelineUI();
+        const now = Date.now();
+        if (now - lastSavedAt > 2000) {
+          lastSavedAt = now;
+          savePlaybackPosition();
+        }
+      });
+
+      media.addEventListener('progress', updateBufferedUI);
+      media.addEventListener('durationchange', updateTimelineUI);
+
+      media.addEventListener('ended', () => {
+        removeStore(POS_KEY);
+        updatePlayState();
+      });
+
+      media.addEventListener('error', () => {
+        if (Number.isFinite(media.currentTime) && media.currentTime > 0) {
+          retryTargetTime = media.currentTime;
+        }
+        diagnoseMediaError();
+      });
+
+      window.addEventListener('online', () => {
+        if (shell.classList.contains('has-error')) {
+          showAppToast('Back online — click Retry Playback to resume.');
+        }
+      });
+
+      window.addEventListener('offline', () => {
+        if (!media.paused) {
+          showAppToast('Internet connection lost. Playback may pause when buffer empties.');
+        }
+      });
+
+      window.addEventListener('pagehide', savePlaybackPosition);
+
+      // Button Bindings
+      centerPlayBtn.addEventListener('click', togglePlay);
+      playPauseBtn.addEventListener('click', togglePlay);
+      skipBackBtn.addEventListener('click', () => seekBy(-10));
+      skipForwardBtn.addEventListener('click', () => seekBy(10));
+
+      // Keyboard Shortcuts
+      document.addEventListener('keydown', (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) {
+          return;
+        }
+        if (shortcutsDialog.open) {
+          if (e.key === 'Escape') shortcutsDialog.close();
+          return;
+        }
+
+        const key = e.key.toLowerCase();
+        if (e.key === ' ' || key === 'k') {
+          if (e.target && e.target.closest('button, a') && e.key === ' ') return;
+          e.preventDefault();
+          togglePlay();
+        } else if (key === 'j' || (e.key === 'ArrowLeft' && e.target !== timelineWrap)) {
+          e.preventDefault();
+          seekBy(-10);
+        } else if (key === 'l' || (e.key === 'ArrowRight' && e.target !== timelineWrap)) {
+          e.preventDefault();
+          seekBy(10);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          const nextVol = Math.min(1, Number((media.volume + 0.1).toFixed(2)));
+          media.volume = nextVol;
+          media.muted = false;
+          writeStore(VOL_KEY, String(nextVol));
+          writeStore(MUTE_KEY, 'false');
+          updateVolumeUI();
+          showControls(true);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          const nextVol = Math.max(0, Number((media.volume - 0.1).toFixed(2)));
+          media.volume = nextVol;
+          media.muted = nextVol === 0;
+          writeStore(VOL_KEY, String(nextVol));
+          writeStore(MUTE_KEY, String(media.muted));
+          updateVolumeUI();
+          showControls(true);
+        } else if (key === 'm') {
+          e.preventDefault();
+          muteBtn.click();
+        } else if (key === 'f') {
+          e.preventDefault();
+          toggleFullscreen();
+        } else if (key === 'p') {
+          e.preventDefault();
+          togglePip();
+        } else if (key === 'c' && !subtitleWrap.hidden) {
+          e.preventDefault();
+          toggleMenu(subtitleMenu, subtitleBtn);
+        } else if (e.key === '?' || (e.shiftKey && key === '/')) {
+          e.preventDefault();
+          shortcutsDialog.showModal();
+        } else if (e.key === '>' || e.key === '.') {
+          e.preventDefault();
+          const idx = SPEEDS.indexOf(media.playbackRate);
+          if (idx >= 0 && idx < SPEEDS.length - 1) setPlaybackSpeed(SPEEDS[idx + 1]);
+          showAppToast(`Speed: ${media.playbackRate}x`, '', null, 1500);
+        } else if (e.key === '<' || e.key === ',') {
+          e.preventDefault();
+          const idx = SPEEDS.indexOf(media.playbackRate);
+          if (idx > 0) setPlaybackSpeed(SPEEDS[idx - 1]);
+          showAppToast(`Speed: ${media.playbackRate}x`, '', null, 1500);
+        } else if (/^[0-9]$/.test(e.key) && Number.isFinite(media.duration) && media.duration > 0) {
+          e.preventDefault();
+          media.currentTime = (Number(e.key) / 10) * media.duration;
+          updateTimelineUI();
+        } else if (e.key === 'Escape' && isAnyMenuOpen()) {
+          closeAllMenus();
+        }
+      });
+
+      // Shortcuts Dialog
+      shortcutsOpenBtn.addEventListener('click', () => shortcutsDialog.showModal());
+      shortcutsCloseBtn.addEventListener('click', () => shortcutsDialog.close());
+      shortcutsDialog.addEventListener('click', (e) => {
+        if (e.target === shortcutsDialog) shortcutsDialog.close();
+      });
+
+      // External Players & Copy URL
+      const isAndroid = /Android/i.test(navigator.userAgent);
+
+      function copyStreamUrl() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(DOWNLOAD_URL).then(
+            () => showAppToast('Stream URL copied to clipboard.'),
+            () => fallbackCopy(DOWNLOAD_URL)
+          );
+        } else {
+          fallbackCopy(DOWNLOAD_URL);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const input = document.createElement('input');
+        input.value = text;
+        document.body.appendChild(input);
+        input.select();
+        try {
+          document.execCommand('copy');
+          showAppToast('Stream URL copied to clipboard.');
+        } catch {
+          showAppToast('Could not copy automatically. Long-press Download to copy URL.');
+        }
+        document.body.removeChild(input);
+      }
+
+      copyLinkBtn.addEventListener('click', copyStreamUrl);
+
+      function launchDeepLink(url, playerName, androidOnly = false) {
+        if (androidOnly && !isAndroid) {
+          showAppToast(
+            `${playerName} intent links work on Android devices. Copy the URL to open it manually.`,
+            'Copy URL',
+            copyStreamUrl,
+            4500
+          );
+          return;
+        }
+
+        let appOpened = false;
+        const markOpened = () => {
+          if (document.hidden) appOpened = true;
+        };
+        const onBlur = () => { appOpened = true; };
+
+        document.addEventListener('visibilitychange', markOpened, { once: true });
+        window.addEventListener('blur', onBlur, { once: true });
+
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+
+        setTimeout(() => {
+          document.removeEventListener('visibilitychange', markOpened);
+          window.removeEventListener('blur', onBlur);
+          if (!appOpened && !document.hidden) {
+            showAppToast(
+              `If ${playerName} didn't launch, make sure it is installed or copy the stream URL.`,
+              'Copy URL',
+              copyStreamUrl,
+              4500
+            );
+          }
+        }, 1600);
+      }
+
+      const PLAYER_ACTIONS = {
+        vlc: () => launchDeepLink(`vlc://${DOWNLOAD_URL}`, 'VLC Player', false),
+        mx: () => launchDeepLink(`intent:${DOWNLOAD_URL}#Intent;package=com.mxtech.videoplayer.ad;end`, 'MX Player', true),
+        km: () => launchDeepLink(`intent:${DOWNLOAD_URL}#Intent;package=com.kmplayer;end`, 'KMPlayer', true),
+        playit: () => launchDeepLink(`playit://playerv2/video?url=${encodeURIComponent(DOWNLOAD_URL)}`, 'PlayIt', false),
+        splayer: () => launchDeepLink(`intent:${DOWNLOAD_URL}#Intent;action=com.young.simple.player.playback_online;package=com.young.simple.player;end`, 'S Player', true),
+        download: () => { window.location.assign(DOWNLOAD_URL); },
+      };
+
+      for (const btn of document.querySelectorAll('[data-player]')) {
+        btn.addEventListener('click', () => {
+          const action = PLAYER_ACTIONS[btn.dataset.player];
+          if (action) action();
+        });
+      }
+
+      errorVlcBtn.addEventListener('click', PLAYER_ACTIONS.vlc);
+      errorDownloadBtn.addEventListener('click', PLAYER_ACTIONS.download);
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // Initialize Player
+      buildSpeedMenu();
+      applySavedVolume();
+      initPipSupport();
+      updatePlayState();
+      updateTimelineUI();
+    })();
+  </script>
 </body>
 </html>
