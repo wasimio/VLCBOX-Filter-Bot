@@ -2,13 +2,14 @@
 # Subscribe YouTube Channel For Amazing Bot @vlcbox
 # Ask Doubt on telegram @rickakhtar
 
+import asyncio
 import html
 import logging
 import mimetypes
 import re
 import secrets
 import urllib.parse
-from aiohttp import web
+from aiohttp import client_exceptions, web
 from aiohttp.http_exceptions import BadStatusLine
 from info import *
 from VLCBox import StartTime, __version__
@@ -269,8 +270,15 @@ async def watch_handler(request: web.Request):
             "Video Unavailable",
             "The requested media file was not found or is no longer available on the server.",
         )
-    except (BadStatusLine, ConnectionResetError):
-        pass
+    except (
+        BadStatusLine,
+        ConnectionResetError,
+        ConnectionAbortedError,
+        BrokenPipeError,
+        client_exceptions.ClientConnectionResetError,
+        asyncio.CancelledError,
+    ):
+        return web.Response(status=499)
     except Exception as e:
         logging.critical(e.with_traceback(None))
         return _render_error_page(
@@ -289,8 +297,15 @@ async def stream_handler(request: web.Request):
         raise web.HTTPForbidden(text=e.message)
     except FIleNotFound as e:
         raise web.HTTPNotFound(text=e.message)
-    except (BadStatusLine, ConnectionResetError):
-        pass
+    except (
+        BadStatusLine,
+        ConnectionResetError,
+        ConnectionAbortedError,
+        BrokenPipeError,
+        client_exceptions.ClientConnectionResetError,
+        asyncio.CancelledError,
+    ):
+        return web.Response(status=499)
     except Exception as e:
         logging.critical(e.with_traceback(None))
         raise web.HTTPInternalServerError(text=str(e))

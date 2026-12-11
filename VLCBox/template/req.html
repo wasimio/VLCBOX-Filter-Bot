@@ -11,7 +11,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#08090D">
+  <meta name="theme-color" content="#0b0d12">
   <title>{{ file_name }} | VLCBOX</title>
   <link rel="shortcut icon" href="https://i.ibb.co/qJyZWCv/20230629-081948-0000.png" type="image/x-icon">
 
@@ -22,9 +22,9 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #08090D;
-      --surface: #111318;
-      --surface-elevated: #171A21;
+      --bg: #0b0d12;
+      --surface: #121620;
+      --surface-elevated: #181d2a;
       --surface-border: rgba(255, 255, 255, 0.08);
       --surface-border-hover: rgba(167, 139, 250, 0.35);
       --accent: #7C5CFC;
@@ -38,7 +38,7 @@
       --radius-lg: 18px;
       --radius-md: 12px;
       --radius-sm: 8px;
-      --target-size: 38px;
+      --target-size: 40px;
       --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
@@ -920,50 +920,17 @@
       position: absolute;
       right: 0;
       bottom: calc(100% + 10px);
-      min-width: 196px;
-      max-width: min(260px, 82vw);
+      min-width: 172px;
+      max-width: min(240px, 82vw);
       max-height: 260px;
       overflow-y: auto;
       padding: 6px;
       border-radius: 12px;
-      background: rgba(17, 19, 24, 0.96);
+      background: rgba(18, 22, 32, 0.96);
       border: 1px solid rgba(255, 255, 255, 0.12);
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75);
       backdrop-filter: blur(16px);
       z-index: 20;
-    }
-
-    .menu-divider {
-      height: 1px;
-      margin: 6px 4px;
-      background: rgba(255, 255, 255, 0.08);
-    }
-
-    .menu-note {
-      padding: 6px 10px;
-      font-size: 11px;
-      line-height: 1.45;
-      color: var(--text-muted);
-    }
-
-    .menu-action {
-      width: 100%;
-      min-height: 36px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--accent-secondary);
-      text-align: left;
-      transition: background-color 120ms ease, color 120ms ease;
-    }
-
-    .menu-action:hover {
-      background: rgba(124, 92, 252, 0.16);
-      color: #FFFFFF;
     }
 
     .menu-heading {
@@ -1014,21 +981,33 @@
       opacity: 1;
     }
 
+    @media (max-width: 640px) {
+      .player-stage {
+        margin-left: calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
+        margin-right: calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+      }
+      .player-shell:not(:fullscreen) {
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+      }
+    }
+
     @media (max-width: 560px) {
-      .hide-xs,
       .volume-slider-wrap {
         display: none !important;
       }
       .controls-row {
-        gap: 6px;
+        gap: 4px;
       }
       .time-display {
         font-size: 11px;
         padding: 0 6px;
       }
       .ctrl-btn {
-        min-width: 34px;
-        padding: 0 5px;
+        min-width: var(--target-size);
+        min-height: var(--target-size);
+        padding: 0 6px;
       }
     }
 
@@ -1548,6 +1527,7 @@
               Retry Playback
             </button>
             <button type="button" id="errorVlcBtn" class="error-btn">Open in VLC</button>
+            <button type="button" id="errorCopyBtn" class="error-btn">Copy Stream Link</button>
             <button type="button" id="errorDownloadBtn" class="error-btn">Download</button>
           </div>
         </div>
@@ -1627,35 +1607,6 @@
             </div>
 
             <div class="controls-group">
-              <!-- Audio Track Selector (shown when >1 tracks exist or MKV container) -->
-              <div class="menu-anchor" id="audioTrackWrap" hidden>
-                <button type="button" id="audioTrackBtn" class="ctrl-btn" aria-label="Audio tracks" aria-haspopup="menu" aria-expanded="false">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
-                    <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3v5ZM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3v5Z"/>
-                  </svg>
-                </button>
-                <div id="audioTrackMenu" class="player-menu" role="menu" aria-label="Audio track selection" hidden>
-                  <div class="menu-heading">Audio Track</div>
-                  <div id="audioTrackItems"></div>
-                </div>
-              </div>
-
-              <!-- Subtitle Track Selector + Local .srt/.vtt Loader -->
-              <div class="menu-anchor" id="subtitleWrap"{% if safe_tag == 'audio' %} hidden{% endif %}>
-                <button type="button" id="subtitleBtn" class="ctrl-btn" aria-label="Subtitles" aria-haspopup="menu" aria-expanded="false" aria-pressed="false">
-                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <rect x="2" y="5" width="20" height="14" rx="2"/>
-                    <path d="M7 15h4M13 15h4M7 11h2M11 11h6"/>
-                  </svg>
-                </button>
-                <div id="subtitleMenu" class="player-menu" role="menu" aria-label="Subtitle selection" hidden>
-                  <div class="menu-heading">Subtitles</div>
-                  <div id="subtitleItems"></div>
-                  <input id="subtitleFileInput" type="file" accept=".srt,.vtt,text/vtt" hidden>
-                </div>
-              </div>
-
               <!-- Playback Speed -->
               <div class="menu-anchor">
                 <button type="button" id="speedBtn" class="ctrl-btn" aria-label="Playback speed" aria-haspopup="menu" aria-expanded="false">
@@ -1667,8 +1618,8 @@
                 </div>
               </div>
 
-              <!-- Picture-in-Picture (hidden if unsupported or audio-only) -->
-              <button type="button" id="pipBtn" class="ctrl-btn hide-xs" aria-label="Picture in Picture" aria-pressed="false" hidden>
+              <!-- Picture-in-Picture (shown only when browser supports Picture-in-Picture) -->
+              <button type="button" id="pipBtn" class="ctrl-btn" aria-label="Picture in Picture" aria-pressed="false" hidden>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <rect x="2" y="4" width="20" height="16" rx="2"/>
                   <rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/>
@@ -1734,7 +1685,7 @@
           </svg>
           Open in External Player
         </h2>
-        <span class="section-subtitle">Best for MKV, HEVC, or multi-audio files</span>
+        <span class="section-subtitle">Recommended for MKV files (AC3, DTS, HEVC)</span>
       </div>
 
       <div class="external-grid">
@@ -1903,16 +1854,7 @@
       const speedBadge = document.getElementById('speedBadge');
       const speedMenu = document.getElementById('speedMenu');
       const speedItems = document.getElementById('speedItems');
-      const subtitleWrap = document.getElementById('subtitleWrap');
-      const subtitleBtn = document.getElementById('subtitleBtn');
-      const subtitleMenu = document.getElementById('subtitleMenu');
-      const subtitleItems = document.getElementById('subtitleItems');
-      const subtitleFileInput = document.getElementById('subtitleFileInput');
       const playerControls = document.getElementById('playerControls');
-      const audioTrackWrap = document.getElementById('audioTrackWrap');
-      const audioTrackBtn = document.getElementById('audioTrackBtn');
-      const audioTrackMenu = document.getElementById('audioTrackMenu');
-      const audioTrackItems = document.getElementById('audioTrackItems');
       const pipBtn = document.getElementById('pipBtn');
       const fullscreenBtn = document.getElementById('fullscreenBtn');
       const iconFsEnter = document.getElementById('iconFsEnter');
@@ -1932,6 +1874,7 @@
       const errorMessage = document.getElementById('errorMessage');
       const retryPlayBtn = document.getElementById('retryPlayBtn');
       const errorVlcBtn = document.getElementById('errorVlcBtn');
+      const errorCopyBtn = document.getElementById('errorCopyBtn');
       const errorDownloadBtn = document.getElementById('errorDownloadBtn');
       const bufferLabel = document.getElementById('bufferLabel');
       const resolutionChip = document.getElementById('resolutionChip');
@@ -1944,7 +1887,7 @@
       const shortcutsOpenBtn = document.getElementById('shortcutsOpenBtn');
       const shortcutsCloseBtn = document.getElementById('shortcutsCloseBtn');
 
-      const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+      const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
       const STORAGE_PREFIX = 'vlcbox_';
       const POS_KEY = `${STORAGE_PREFIX}pos_${CONFIG.fileUniqueId}`;
       const SPEED_KEY = `${STORAGE_PREFIX}speed`;
@@ -1960,8 +1903,6 @@
       let resumeAttempted = false;
       let retryTargetTime = 0;
       let lastTouchInteractionAt = 0;
-      const isMkvFile = CONFIG.mimeType === 'video/x-matroska' || /\.mkv$/i.test(CONFIG.fileName);
-      const loadedSubtitleUrls = [];
 
       // Safe localStorage helpers
       function readStore(key, fallback = null) {
@@ -2022,7 +1963,7 @@
 
       // Controls auto-hide management
       function isAnyMenuOpen() {
-        return !speedMenu.hidden || !subtitleMenu.hidden || !audioTrackMenu.hidden;
+        return !speedMenu.hidden;
       }
 
       function showControls(autoHide = true) {
@@ -2037,7 +1978,7 @@
                 shell.classList.add('hide-cursor');
               }
             }
-          }, 3500);
+          }, 3000);
         }
       }
 
@@ -2049,16 +1990,9 @@
       }
 
       function closeAllMenus(except = null) {
-        const pairs = [
-          [speedMenu, speedBtn],
-          [subtitleMenu, subtitleBtn],
-          [audioTrackMenu, audioTrackBtn],
-        ];
-        for (const [menu, btn] of pairs) {
-          if (menu !== except) {
-            menu.hidden = true;
-            btn.setAttribute('aria-expanded', 'false');
-          }
+        if (speedMenu !== except) {
+          speedMenu.hidden = true;
+          speedBtn.setAttribute('aria-expanded', 'false');
         }
       }
 
@@ -2305,248 +2239,12 @@
         toggleMenu(speedMenu, speedBtn);
       });
 
-      // Subtitle Tracks + Local .srt / .vtt Loader
-      function srtToVtt(srtText) {
-        const cleaned = srtText
-          .replace(/^\uFEFF/, '')
-          .replace(/\r\n?/g, '\n')
-          .trim();
-        const blocks = cleaned.split(/\n{2,}/);
-        const vttBlocks = ['WEBVTT', ''];
-
-        for (const block of blocks) {
-          const lines = block.split('\n');
-          if (!lines.length) continue;
-          // Strip optional numeric SRT cue index
-          if (/^\d+$/.test(lines[0].trim()) && lines.length > 1) {
-            lines.shift();
-          }
-          if (!lines.length) continue;
-          lines[0] = lines[0].replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-          vttBlocks.push(lines.join('\n'));
-        }
-        return vttBlocks.join('\n\n');
-      }
-
-      function attachLocalSubtitleFile(file) {
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const rawText = String(reader.result || '');
-          const isSrt = /\.srt$/i.test(file.name) || !rawText.trimStart().startsWith('WEBVTT');
-          const vttContent = isSrt ? srtToVtt(rawText) : rawText;
-          const blob = new Blob([vttContent], { type: 'text/vtt' });
-          const blobUrl = URL.createObjectURL(blob);
-          loadedSubtitleUrls.push(blobUrl);
-
-          for (let i = 0; i < media.textTracks.length; i++) {
-            media.textTracks[i].mode = 'disabled';
-          }
-
-          const trackEl = document.createElement('track');
-          trackEl.kind = 'subtitles';
-          trackEl.label = file.name.replace(/\.(srt|vtt)$/i, '');
-          trackEl.srclang = 'en';
-          trackEl.src = blobUrl;
-          trackEl.default = true;
-          media.appendChild(trackEl);
-
-          if (trackEl.track) {
-            trackEl.track.mode = 'showing';
-          }
-          syncSubtitleMenu();
-          showAppToast(`Loaded subtitle: ${trackEl.label}`);
-        };
-        reader.readAsText(file);
-      }
-
-      subtitleFileInput.addEventListener('change', () => {
-        const file = subtitleFileInput.files && subtitleFileInput.files[0];
-        if (file) attachLocalSubtitleFile(file);
-        subtitleFileInput.value = '';
-      });
-
-      function syncSubtitleMenu() {
-        if (CONFIG.mediaTag === 'audio') {
-          subtitleWrap.hidden = true;
-          return;
-        }
-        subtitleWrap.hidden = false;
-
-        const tracks = media.textTracks;
-        const captionTracks = [];
-        if (tracks) {
-          for (let i = 0; i < tracks.length; i++) {
-            const t = tracks[i];
-            if (['subtitles', 'captions'].includes(t.kind)) {
-              captionTracks.push({ index: i, track: t });
-            }
-          }
-        }
-
-        subtitleItems.innerHTML = '';
-        const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-        const anyShowing = captionTracks.some(item => item.track.mode === 'showing');
-        subtitleBtn.setAttribute('aria-pressed', String(anyShowing));
-
-        if (captionTracks.length > 0) {
-          const offBtn = document.createElement('button');
-          offBtn.type = 'button';
-          offBtn.className = 'menu-item';
-          offBtn.setAttribute('role', 'menuitemradio');
-          offBtn.setAttribute('aria-checked', String(!anyShowing));
-          offBtn.innerHTML = `<span>Off</span>${checkSvg}`;
-          offBtn.addEventListener('click', () => {
-            captionTracks.forEach(item => { item.track.mode = 'disabled'; });
-            syncSubtitleMenu();
-            closeAllMenus();
-          });
-          subtitleItems.appendChild(offBtn);
-
-          captionTracks.forEach(({ track }, idx) => {
-            const label = track.label || track.language || `Track ${idx + 1}`;
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'menu-item';
-            btn.setAttribute('role', 'menuitemradio');
-            btn.setAttribute('aria-checked', String(track.mode === 'showing'));
-            btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
-            btn.addEventListener('click', () => {
-              captionTracks.forEach(item => {
-                item.track.mode = item.track === track ? 'showing' : 'disabled';
-              });
-              syncSubtitleMenu();
-              closeAllMenus();
-            });
-            subtitleItems.appendChild(btn);
-          });
-
-          const div = document.createElement('div');
-          div.className = 'menu-divider';
-          subtitleItems.appendChild(div);
-        } else {
-          const note = document.createElement('div');
-          note.className = 'menu-note';
-          note.textContent = isMkvFile
-            ? 'Browsers cannot read embedded MKV subtitles. Load an .srt/.vtt file or open in VLC/MX Player.'
-            : 'No subtitle tracks in this stream. Load a local .srt or .vtt file.';
-          subtitleItems.appendChild(note);
-        }
-
-        const loadBtn = document.createElement('button');
-        loadBtn.type = 'button';
-        loadBtn.className = 'menu-action';
-        loadBtn.textContent = '+ Load .srt / .vtt file';
-        loadBtn.addEventListener('click', () => {
-          closeAllMenus();
-          subtitleFileInput.click();
-        });
-        subtitleItems.appendChild(loadBtn);
-
-        if (isMkvFile && captionTracks.length === 0) {
-          const vlcBtn = document.createElement('button');
-          vlcBtn.type = 'button';
-          vlcBtn.className = 'menu-action';
-          vlcBtn.textContent = 'Open in VLC for MKV subs';
-          vlcBtn.addEventListener('click', () => {
-            closeAllMenus();
-            PLAYER_ACTIONS.vlc();
-          });
-          subtitleItems.appendChild(vlcBtn);
-        }
-      }
-
-      if (media.textTracks) {
-        media.textTracks.addEventListener('addtrack', syncSubtitleMenu);
-        media.textTracks.addEventListener('removetrack', syncSubtitleMenu);
-        media.textTracks.addEventListener('change', syncSubtitleMenu);
-      }
-
-      subtitleBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        syncSubtitleMenu();
-        toggleMenu(subtitleMenu, subtitleBtn);
-      });
-
-      // Audio Tracks (live switching when browser exposes audioTracks; honest MKV external-player helper otherwise)
-      function syncAudioTracksMenu() {
-        const tracks = media.audioTracks;
-        const hasMultiAudio = Boolean(tracks && tracks.length > 1);
-        if (CONFIG.mediaTag === 'audio' || (!hasMultiAudio && !isMkvFile)) {
-          audioTrackWrap.hidden = true;
-          return;
-        }
-        audioTrackWrap.hidden = false;
-        audioTrackItems.innerHTML = '';
-        const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-
-        if (hasMultiAudio) {
-          for (let i = 0; i < tracks.length; i++) {
-            const track = tracks[i];
-            const label = track.label || track.language || `Audio ${i + 1}`;
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'menu-item';
-            btn.setAttribute('role', 'menuitemradio');
-            btn.setAttribute('aria-checked', String(Boolean(track.enabled)));
-            btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
-            btn.addEventListener('click', () => {
-              for (let j = 0; j < tracks.length; j++) {
-                tracks[j].enabled = j === i;
-              }
-              syncAudioTracksMenu();
-              closeAllMenus();
-            });
-            audioTrackItems.appendChild(btn);
-          }
-        } else {
-          const note = document.createElement('div');
-          note.className = 'menu-note';
-          note.textContent = 'This browser does not expose embedded MKV audio tracks. Switch tracks in VLC or MX Player:';
-          audioTrackItems.appendChild(note);
-
-          const vlcBtn = document.createElement('button');
-          vlcBtn.type = 'button';
-          vlcBtn.className = 'menu-action';
-          vlcBtn.textContent = 'Open in VLC Player';
-          vlcBtn.addEventListener('click', () => {
-            closeAllMenus();
-            PLAYER_ACTIONS.vlc();
-          });
-          audioTrackItems.appendChild(vlcBtn);
-
-          const mxBtn = document.createElement('button');
-          mxBtn.type = 'button';
-          mxBtn.className = 'menu-action';
-          mxBtn.textContent = 'Open in MX Player';
-          mxBtn.addEventListener('click', () => {
-            closeAllMenus();
-            PLAYER_ACTIONS.mx();
-          });
-          audioTrackItems.appendChild(mxBtn);
-        }
-      }
-
-      if (media.audioTracks) {
-        media.audioTracks.addEventListener('addtrack', syncAudioTracksMenu);
-        media.audioTracks.addEventListener('removetrack', syncAudioTracksMenu);
-        media.audioTracks.addEventListener('change', syncAudioTracksMenu);
-      }
-
-      audioTrackBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        syncAudioTracksMenu();
-        toggleMenu(audioTrackMenu, audioTrackBtn);
-      });
-
-      // Picture-in-Picture (only when truly supported for video)
+      // Picture-in-Picture (shown only when document.pictureInPictureEnabled is supported)
       function initPipSupport() {
         if (CONFIG.mediaTag === 'audio') return;
         const standardPip = Boolean(document.pictureInPictureEnabled && !media.disablePictureInPicture);
-        const webkitPip = typeof media.webkitSupportsPresentationMode === 'function' &&
-          media.webkitSupportsPresentationMode('picture-in-picture');
 
-        if (!standardPip && !webkitPip) {
+        if (!standardPip) {
           pipBtn.hidden = true;
           return;
         }
@@ -2648,12 +2346,12 @@
       document.addEventListener('fullscreenchange', updateFullscreenUI);
       document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
 
-      // Resume Playback Position
+      // Resume Playback Position (> 15s and < 95% finished)
       function savePlaybackPosition() {
         const duration = media.duration;
         const current = media.currentTime;
         if (!Number.isFinite(duration) || duration < 30 || !Number.isFinite(current)) return;
-        if (current < 5 || current >= duration - 10) {
+        if (current <= 15 || current >= duration * 0.95) {
           removeStore(POS_KEY);
           return;
         }
@@ -2668,11 +2366,13 @@
         try {
           const parsed = JSON.parse(raw);
           const saved = Number(parsed && parsed.time);
-          if (Number.isFinite(saved) && saved > 5 && Number.isFinite(media.duration) && saved < media.duration - 10) {
+          if (Number.isFinite(saved) && saved > 15 && Number.isFinite(media.duration) && saved < media.duration * 0.95) {
             media.currentTime = saved;
             resumeToastText.textContent = `Resumed from ${formatTime(saved)}`;
             resumeToast.hidden = false;
             setTimeout(() => { resumeToast.hidden = true; }, 8000);
+          } else {
+            removeStore(POS_KEY);
           }
         } catch {
           removeStore(POS_KEY);
@@ -2927,8 +2627,6 @@
         updateTimelineUI();
         updateBufferedUI();
         restorePlaybackPosition();
-        syncSubtitleMenu();
-        syncAudioTracksMenu();
 
         if (CONFIG.mediaTag === 'video' && media.videoWidth && media.videoHeight) {
           const h = media.videoHeight;
@@ -3001,7 +2699,7 @@
       media.addEventListener('timeupdate', () => {
         if (!isScrubbing) updateTimelineUI();
         const now = Date.now();
-        if (now - lastSavedAt > 2000) {
+        if (now - lastSavedAt > 5000) {
           lastSavedAt = now;
           savePlaybackPosition();
         }
@@ -3036,9 +2734,6 @@
 
       window.addEventListener('pagehide', () => {
         savePlaybackPosition();
-        for (const url of loadedSubtitleUrls) {
-          URL.revokeObjectURL(url);
-        }
       });
 
       // Button Bindings
@@ -3097,9 +2792,6 @@
         } else if (key === 'p') {
           e.preventDefault();
           togglePip();
-        } else if (key === 'c' && !subtitleWrap.hidden) {
-          e.preventDefault();
-          toggleMenu(subtitleMenu, subtitleBtn);
         } else if (e.key === '?' || (e.shiftKey && key === '/')) {
           e.preventDefault();
           shortcutsDialog.showModal();
@@ -3217,22 +2909,13 @@
       }
 
       errorVlcBtn.addEventListener('click', PLAYER_ACTIONS.vlc);
+      errorCopyBtn.addEventListener('click', copyStreamUrl);
       errorDownloadBtn.addEventListener('click', PLAYER_ACTIONS.download);
-
-      function escapeHtml(str) {
-        return String(str)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
-      }
 
       // Initialize Player
       buildSpeedMenu();
       applySavedVolume();
       initPipSupport();
-      syncSubtitleMenu();
-      syncAudioTracksMenu();
       updatePlayState();
       updateTimelineUI();
     })();
