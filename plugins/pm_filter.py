@@ -4,6 +4,7 @@ from VLCBox.util.base_clients import MainBot
 # Ask Doubt on telegram @rickakhtar
 
 import os, logging, string, asyncio, time, re, ast, random, math, pytz, pyrogram
+from typing import Optional
 from datetime import datetime, timedelta, date, time
 from Script import script
 from info import *
