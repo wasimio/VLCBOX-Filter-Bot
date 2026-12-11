@@ -4,6 +4,7 @@ from VLCBox.util.base_clients import MainBot
 # Ask Doubt on telegram @rickakhtar
 
 import os, string, logging, random, asyncio, time, datetime, re, sys, json, base64, traceback, importlib
+import aiohttp
 from Script import script
 from pyrogram import Client, filters, enums
 from pyrogram.errors import ChatAdminRequired, FloodWait
@@ -11,7 +12,7 @@ from pyrogram.types import *
 from database.ia_filterdb import col, sec_col, get_file_details, unpack_new_file_id, get_bad_files
 from database.users_chats_db import db, delete_all_referal_users, get_referal_users_count, get_referal_all_users, referal_add_user
 from database.join_reqs import JoinReqs
-from info import CLONE_MODE, OWNER_LNK, REACTIONS, CHANNELS, REQUEST_TO_JOIN_MODE, TRY_AGAIN_BTN, ADMINS, SHORTLINK_MODE, PREMIUM_AND_REFERAL_MODE, STREAM_MODE, AUTH_CHANNEL, REFERAL_PREMEIUM_TIME, REFERAL_COUNT, PAYMENT_TEXT, PAYMENT_QR, LOG_CHANNEL, PICS, BATCH_FILE_CAPTION, CUSTOM_FILE_CAPTION, PROTECT_CONTENT, CHNL_LNK, GRP_LNK, REQST_CHANNEL, SUPPORT_CHAT, MAX_B_TN, VERIFY, SHORTLINK_API, SHORTLINK_URL, TUTORIAL, VERIFY_TUTORIAL, IS_TUTORIAL, URL, PREMIUM_LOGS
+from info import BOT_TOKEN, CLONE_MODE, OWNER_LNK, REACTIONS, CHANNELS, REQUEST_TO_JOIN_MODE, TRY_AGAIN_BTN, ADMINS, SHORTLINK_MODE, PREMIUM_AND_REFERAL_MODE, STREAM_MODE, AUTH_CHANNEL, REFERAL_PREMEIUM_TIME, REFERAL_COUNT, PAYMENT_TEXT, PAYMENT_QR, LOG_CHANNEL, PICS, BATCH_FILE_CAPTION, CUSTOM_FILE_CAPTION, PROTECT_CONTENT, CHNL_LNK, GRP_LNK, REQST_CHANNEL, SUPPORT_CHAT, MAX_B_TN, VERIFY, SHORTLINK_API, SHORTLINK_URL, TUTORIAL, VERIFY_TUTORIAL, IS_TUTORIAL, URL, PREMIUM_LOGS
 from utils import get_settings, pub_is_subscribed, get_size, is_subscribed, save_group_settings, temp, verify_user, check_token, check_verification, get_token, get_shortlink, get_tutorial, get_seconds, VERIFIED
 from database.connections_mdb import active_connection
 from urllib.parse import quote_plus
@@ -21,6 +22,205 @@ logger = logging.getLogger(__name__)
 BATCH_FILES = {}
 join_db = JoinReqs
 
+
+def _build_start_fallback_markup(bot_username: str) -> InlineKeyboardMarkup:
+    """Build the legacy inline keyboard used when Rich Messages cannot be delivered."""
+    buttons = [[
+        InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{bot_username}?startgroup=true')
+    ], [
+        InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
+        InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT.lstrip("@")}')
+    ], [
+        InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
+        InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
+    ], [
+        InlineKeyboardButton('ᴍᴏᴠɪᴇ ɢʀᴏᴜᴘ', url=GRP_LNK)
+    ]]
+    if CLONE_MODE == True:
+        buttons.append([InlineKeyboardButton('ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ', callback_data='clone')])
+    return InlineKeyboardMarkup(buttons)
+
+
+def _build_start_rich_message(message, bot_username: str) -> dict:
+    """
+    Build a Telegram Bot API 10.3 InputRichMessage payload for /start
+    with an organized two-column InputRichBlockButtons layout.
+    """
+    if message.from_user:
+        display_name = message.from_user.first_name or message.from_user.username or "there"
+        mention_node = {
+            "type": "url",
+            "text": display_name,
+            "url": f"tg://user?id={message.from_user.id}",
+        }
+    else:
+        mention_node = message.chat.title or "there"
+
+    support_url = f"https://t.me/{SUPPORT_CHAT.lstrip('@')}"
+    blocks = [
+        {
+            "type": "paragraph",
+            "text": [
+                {"type": "bold", "text": "ʜᴇʏ "},
+                {"type": "bold", "text": mention_node},
+                {"type": "bold", "text": " 👋\nᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴠʟᴄʙᴏx! 🎬"},
+            ],
+        },
+        {
+            "type": "paragraph",
+            "text": "ʏᴏᴜʀ ᴘᴇʀsᴏɴᴀʟ ᴍᴏᴠɪᴇ & sᴇʀɪᴇs ғɪɴᴅᴇʀ.",
+        },
+        {"type": "divider"},
+        {
+            "type": "paragraph",
+            "text": [
+                {"type": "bold", "text": "🔎 ᴡʜᴀᴛ ᴄᴀɴ ɪ ᴅᴏ?"},
+                "\n➜ ғɪɴᴅ ᴍᴏᴠɪᴇs & ᴡᴇʙ sᴇʀɪᴇs"
+                "\n➜ sᴇᴀʀᴄʜ ʏᴏᴜʀ ғᴀᴠᴏᴜʀɪᴛᴇ ᴄᴏɴᴛᴇɴᴛ"
+                "\n➜ ɢᴇᴛ ɪɴsᴛᴀɴᴛ ғɪʟᴇ ʀᴇsᴜʟᴛs"
+                "\n➜ sᴛʀᴇᴀᴍ ᴏʀ ᴅᴏᴡɴʟᴏᴀᴅ ᴡʜᴇʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ",
+            ],
+        },
+        {
+            "type": "paragraph",
+            "text": {
+                "type": "bold",
+                "text": "✨ sᴇɴᴅ ᴍᴇ ᴀ ᴍᴏᴠɪᴇ ᴏʀ sᴇʀɪᴇs ɴᴀᴍᴇ ᴛᴏ ɢᴇᴛ sᴛᴀʀᴛᴇᴅ!",
+            },
+        },
+        {
+            "type": "paragraph",
+            "text": [
+                "👨‍💻 ᴍᴀɪɴᴛᴀɪɴᴇᴅ ʙʏ: ",
+                {
+                    "type": "url",
+                    "text": "ʀɪᴄᴋᴀᴋʜᴛᴀʀ",
+                    "url": "https://t.me/rickakhtar/",
+                },
+            ],
+        },
+        {"type": "divider"},
+        {
+            "type": "buttons",
+            "align": "center",
+            "buttons": [
+                {
+                    "text": "ADD ME TO YOUR GROUP",
+                    "style": "primary",
+                    "url": f"https://t.me/{bot_username}?startgroup=true",
+                },
+                {
+                    "text": "MOVIE GROUP",
+                    "url": GRP_LNK,
+                },
+            ],
+        },
+        {
+            "type": "buttons",
+            "align": "center",
+            "buttons": [
+                {
+                    "text": "UPDATES",
+                    "url": CHNL_LNK,
+                },
+                {
+                    "text": "SUPPORT GROUP",
+                    "url": support_url,
+                },
+            ],
+        },
+        {
+            "type": "buttons",
+            "align": "center",
+            "buttons": [
+                {
+                    "text": "HELP",
+                    "callback_data": "help",
+                },
+                {
+                    "text": "ABOUT",
+                    "callback_data": "about",
+                },
+            ],
+        },
+    ]
+
+    if CLONE_MODE == True:
+        blocks.append({
+            "type": "buttons",
+            "align": "center",
+            "buttons": [
+                {
+                    "text": "ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ",
+                    "callback_data": "clone",
+                }
+            ],
+        })
+
+    return {"blocks": blocks}
+
+
+async def _send_start_rich_message(client, message, bot_username: str) -> bool:
+    """Send the /start Rich Message via Telegram Bot API 10.3 sendRichMessage."""
+    token = getattr(client, "bot_token", None) or BOT_TOKEN
+    if not token:
+        return False
+
+    payload = {
+        "chat_id": message.chat.id,
+        "rich_message": _build_start_rich_message(message, bot_username),
+    }
+    api_url = f"https://api.telegram.org/bot{token}/sendRichMessage"
+
+    try:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(api_url, json=payload) as resp:
+                body = await resp.json(content_type=None)
+                if resp.status == 200 and isinstance(body, dict) and body.get("ok") is True:
+                    return True
+                desc = body.get("description") if isinstance(body, dict) else resp.status
+                logger.warning("sendRichMessage failed (%s); falling back to standard /start", desc)
+                return False
+    except Exception as exc:
+        logger.warning("sendRichMessage error (%s); falling back to standard /start", type(exc).__name__)
+        return False
+
+
+async def _send_start_welcome(client, message, is_group: bool = False) -> None:
+    """Send /start via Rich Message and fall back to the legacy message only on failure."""
+    bot_username = temp.U_NAME
+    if not bot_username:
+        me = await client.get_me()
+        bot_username = me.username
+
+    if await _send_start_rich_message(client, message, bot_username):
+        return
+
+    reply_markup = _build_start_fallback_markup(bot_username)
+    if is_group:
+        await message.reply(
+            script.START_TXT.format(
+                message.from_user.mention if message.from_user else message.chat.title,
+                bot_username,
+                temp.B_NAME,
+            ),
+            reply_markup=reply_markup,
+            disable_web_page_preview=True,
+        )
+        return
+
+    m = await message.reply_sticker("CAACAgUAAxkBAAEKVaxlCWGs1Ri6ti45xliLiUeweCnu4AACBAADwSQxMYnlHW4Ls8gQMAQ")
+    await asyncio.sleep(1)
+    await m.delete()
+    await message.reply_photo(
+        photo=random.choice(PICS),
+        caption=script.START_TXT.format(message.from_user.mention, bot_username, temp.B_NAME),
+        reply_markup=reply_markup,
+        parse_mode=enums.ParseMode.HTML,
+    )
+
+
 @MainBot.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
     try:
@@ -28,19 +228,7 @@ async def start(client, message):
     except:
         pass
     if message.chat.type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
-        buttons = [[
-            InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-        ],[
-            InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
-            InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT}')
-        ],[
-            InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
-            InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
-        ],[
-            InlineKeyboardButton('ᴍᴏᴠɪᴇ ɢʀᴏᴜᴘ', url=GRP_LNK)
-        ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await message.reply(script.START_TXT.format(message.from_user.mention if message.from_user else message.chat.title, temp.U_NAME, temp.B_NAME), reply_markup=reply_markup, disable_web_page_preview=True)
+        await _send_start_welcome(client, message, is_group=True)
         await asyncio.sleep(2) # 😢 https://github.com/EvamariaTG/EvaMaria/blob/master/plugins/p_ttishow.py#L17 😬 wait a bit, before checking.
         if not await db.get_chat(message.chat.id):
             total=await client.get_chat_members_count(message.chat.id)
@@ -52,29 +240,7 @@ async def start(client, message):
         await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
     if len(message.command) != 2:
         await db.add_verified_user(message.from_user.id, message.from_user.username)
-        buttons = [[
-            InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-        ],[
-            InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
-            InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT}')
-        ],[
-            InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
-            InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
-        ],[
-            InlineKeyboardButton('ᴍᴏᴠɪᴇ ɢʀᴏᴜᴘ', url=GRP_LNK)
-        ]]
-        if CLONE_MODE == True:
-            buttons.append([InlineKeyboardButton('ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ', callback_data='clone')])
-        reply_markup = InlineKeyboardMarkup(buttons)
-        m=await message.reply_sticker("CAACAgUAAxkBAAEKVaxlCWGs1Ri6ti45xliLiUeweCnu4AACBAADwSQxMYnlHW4Ls8gQMAQ") 
-        await asyncio.sleep(1)
-        await m.delete()
-        await message.reply_photo(
-            photo=random.choice(PICS),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        await _send_start_welcome(client, message, is_group=False)
         return
     
     if AUTH_CHANNEL and not await is_subscribed(client, message):
@@ -133,26 +299,7 @@ async def start(client, message):
             return await message.reply_text("something wrong with force subscribe.")
             
     if len(message.command) == 2 and message.command[1] in ["subscribe", "error", "okay", "help"]:
-        buttons = [[
-            InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-        ],[
-            InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
-            InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT}')
-        ],[
-            InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
-            InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
-        ],[
-            InlineKeyboardButton('ᴍᴏᴠɪᴇ ɢʀᴏᴜᴘ', url=GRP_LNK)
-        ]]
-        if CLONE_MODE == True:
-            buttons.append([InlineKeyboardButton('ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ', callback_data='clone')])
-        reply_markup = InlineKeyboardMarkup(buttons)      
-        await message.reply_photo(
-            photo=random.choice(PICS),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        await _send_start_welcome(client, message, is_group=False)
         return
     data = message.command[1]
     if data.split("-", 1)[0] == "VLCBOX":
@@ -173,29 +320,7 @@ async def start(client, message):
                     await client.send_message(chat_id = user_id, text = "<b>You Have Successfully Completed Total Referal.\n\nYou Added In Premium For {}</b>".format(REFERAL_PREMEIUM_TIME))
                     return 
         else:
-            buttons = [[
-                InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-            ],[
-                InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
-                InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT}')
-            ],[
-                InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
-                InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
-            ],[
-                InlineKeyboardButton('ᴍᴏᴠɪᴇ ɢʀᴏᴜᴘ', url=GRP_LNK)
-            ]]
-            if CLONE_MODE == True:
-                buttons.append([InlineKeyboardButton('ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ', callback_data='clone')])
-            reply_markup = InlineKeyboardMarkup(buttons)
-            m=await message.reply_sticker("CAACAgUAAxkBAAEKVaxlCWGs1Ri6ti45xliLiUeweCnu4AACBAADwSQxMYnlHW4Ls8gQMAQ") 
-            await asyncio.sleep(1)
-            await m.delete()
-            await message.reply_photo(
-                photo=random.choice(PICS),
-                caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-                reply_markup=reply_markup,
-                parse_mode=enums.ParseMode.HTML
-            )
+            await _send_start_welcome(client, message, is_group=False)
             return 
     try:
         pre, file_id = data.split('_', 1)
