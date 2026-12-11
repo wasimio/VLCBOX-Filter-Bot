@@ -920,8 +920,9 @@
       position: absolute;
       right: 0;
       bottom: calc(100% + 10px);
-      min-width: 160px;
-      max-height: 240px;
+      min-width: 196px;
+      max-width: min(260px, 82vw);
+      max-height: 260px;
       overflow-y: auto;
       padding: 6px;
       border-radius: 12px;
@@ -930,6 +931,39 @@
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75);
       backdrop-filter: blur(16px);
       z-index: 20;
+    }
+
+    .menu-divider {
+      height: 1px;
+      margin: 6px 4px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .menu-note {
+      padding: 6px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .menu-action {
+      width: 100%;
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-secondary);
+      text-align: left;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .menu-action:hover {
+      background: rgba(124, 92, 252, 0.16);
+      color: #FFFFFF;
     }
 
     .menu-heading {
@@ -1593,7 +1627,7 @@
             </div>
 
             <div class="controls-group">
-              <!-- Audio Track Selector (shown only when >1 tracks exist) -->
+              <!-- Audio Track Selector (shown when >1 tracks exist or MKV container) -->
               <div class="menu-anchor" id="audioTrackWrap" hidden>
                 <button type="button" id="audioTrackBtn" class="ctrl-btn" aria-label="Audio tracks" aria-haspopup="menu" aria-expanded="false">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -1607,8 +1641,8 @@
                 </div>
               </div>
 
-              <!-- Subtitle Track Selector (shown only when tracks exist) -->
-              <div class="menu-anchor" id="subtitleWrap" hidden>
+              <!-- Subtitle Track Selector + Local .srt/.vtt Loader -->
+              <div class="menu-anchor" id="subtitleWrap"{% if safe_tag == 'audio' %} hidden{% endif %}>
                 <button type="button" id="subtitleBtn" class="ctrl-btn" aria-label="Subtitles" aria-haspopup="menu" aria-expanded="false" aria-pressed="false">
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                     <rect x="2" y="5" width="20" height="14" rx="2"/>
@@ -1618,6 +1652,7 @@
                 <div id="subtitleMenu" class="player-menu" role="menu" aria-label="Subtitle selection" hidden>
                   <div class="menu-heading">Subtitles</div>
                   <div id="subtitleItems"></div>
+                  <input id="subtitleFileInput" type="file" accept=".srt,.vtt,text/vtt" hidden>
                 </div>
               </div>
 
@@ -1872,6 +1907,8 @@
       const subtitleBtn = document.getElementById('subtitleBtn');
       const subtitleMenu = document.getElementById('subtitleMenu');
       const subtitleItems = document.getElementById('subtitleItems');
+      const subtitleFileInput = document.getElementById('subtitleFileInput');
+      const playerControls = document.getElementById('playerControls');
       const audioTrackWrap = document.getElementById('audioTrackWrap');
       const audioTrackBtn = document.getElementById('audioTrackBtn');
       const audioTrackMenu = document.getElementById('audioTrackMenu');
@@ -1922,6 +1959,9 @@
       let lastSavedAt = 0;
       let resumeAttempted = false;
       let retryTargetTime = 0;
+      let lastTouchInteractionAt = 0;
+      const isMkvFile = CONFIG.mimeType === 'video/x-matroska' || /\.mkv$/i.test(CONFIG.fileName);
+      const loadedSubtitleUrls = [];
 
       // Safe localStorage helpers
       function readStore(key, fallback = null) {
@@ -1997,7 +2037,7 @@
                 shell.classList.add('hide-cursor');
               }
             }
-          }, 2800);
+          }, 3500);
         }
       }
 
@@ -2265,8 +2305,74 @@
         toggleMenu(speedMenu, speedBtn);
       });
 
-      // Subtitle Tracks (shown ONLY when textTracks actually exist)
+      // Subtitle Tracks + Local .srt / .vtt Loader
+      function srtToVtt(srtText) {
+        const cleaned = srtText
+          .replace(/^\uFEFF/, '')
+          .replace(/\r\n?/g, '\n')
+          .trim();
+        const blocks = cleaned.split(/\n{2,}/);
+        const vttBlocks = ['WEBVTT', ''];
+
+        for (const block of blocks) {
+          const lines = block.split('\n');
+          if (!lines.length) continue;
+          // Strip optional numeric SRT cue index
+          if (/^\d+$/.test(lines[0].trim()) && lines.length > 1) {
+            lines.shift();
+          }
+          if (!lines.length) continue;
+          lines[0] = lines[0].replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+          vttBlocks.push(lines.join('\n'));
+        }
+        return vttBlocks.join('\n\n');
+      }
+
+      function attachLocalSubtitleFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const rawText = String(reader.result || '');
+          const isSrt = /\.srt$/i.test(file.name) || !rawText.trimStart().startsWith('WEBVTT');
+          const vttContent = isSrt ? srtToVtt(rawText) : rawText;
+          const blob = new Blob([vttContent], { type: 'text/vtt' });
+          const blobUrl = URL.createObjectURL(blob);
+          loadedSubtitleUrls.push(blobUrl);
+
+          for (let i = 0; i < media.textTracks.length; i++) {
+            media.textTracks[i].mode = 'disabled';
+          }
+
+          const trackEl = document.createElement('track');
+          trackEl.kind = 'subtitles';
+          trackEl.label = file.name.replace(/\.(srt|vtt)$/i, '');
+          trackEl.srclang = 'en';
+          trackEl.src = blobUrl;
+          trackEl.default = true;
+          media.appendChild(trackEl);
+
+          if (trackEl.track) {
+            trackEl.track.mode = 'showing';
+          }
+          syncSubtitleMenu();
+          showAppToast(`Loaded subtitle: ${trackEl.label}`);
+        };
+        reader.readAsText(file);
+      }
+
+      subtitleFileInput.addEventListener('change', () => {
+        const file = subtitleFileInput.files && subtitleFileInput.files[0];
+        if (file) attachLocalSubtitleFile(file);
+        subtitleFileInput.value = '';
+      });
+
       function syncSubtitleMenu() {
+        if (CONFIG.mediaTag === 'audio') {
+          subtitleWrap.hidden = true;
+          return;
+        }
+        subtitleWrap.hidden = false;
+
         const tracks = media.textTracks;
         const captionTracks = [];
         if (tracks) {
@@ -2278,47 +2384,76 @@
           }
         }
 
-        if (captionTracks.length === 0) {
-          subtitleWrap.hidden = true;
-          return;
-        }
-
-        subtitleWrap.hidden = false;
         subtitleItems.innerHTML = '';
         const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
         const anyShowing = captionTracks.some(item => item.track.mode === 'showing');
         subtitleBtn.setAttribute('aria-pressed', String(anyShowing));
 
-        const offBtn = document.createElement('button');
-        offBtn.type = 'button';
-        offBtn.className = 'menu-item';
-        offBtn.setAttribute('role', 'menuitemradio');
-        offBtn.setAttribute('aria-checked', String(!anyShowing));
-        offBtn.innerHTML = `<span>Off</span>${checkSvg}`;
-        offBtn.addEventListener('click', () => {
-          captionTracks.forEach(item => { item.track.mode = 'disabled'; });
-          syncSubtitleMenu();
-          closeAllMenus();
-        });
-        subtitleItems.appendChild(offBtn);
-
-        captionTracks.forEach(({ track }, idx) => {
-          const label = track.label || track.language || `Track ${idx + 1}`;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'menu-item';
-          btn.setAttribute('role', 'menuitemradio');
-          btn.setAttribute('aria-checked', String(track.mode === 'showing'));
-          btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
-          btn.addEventListener('click', () => {
-            captionTracks.forEach(item => {
-              item.track.mode = item.track === track ? 'showing' : 'disabled';
-            });
+        if (captionTracks.length > 0) {
+          const offBtn = document.createElement('button');
+          offBtn.type = 'button';
+          offBtn.className = 'menu-item';
+          offBtn.setAttribute('role', 'menuitemradio');
+          offBtn.setAttribute('aria-checked', String(!anyShowing));
+          offBtn.innerHTML = `<span>Off</span>${checkSvg}`;
+          offBtn.addEventListener('click', () => {
+            captionTracks.forEach(item => { item.track.mode = 'disabled'; });
             syncSubtitleMenu();
             closeAllMenus();
           });
-          subtitleItems.appendChild(btn);
+          subtitleItems.appendChild(offBtn);
+
+          captionTracks.forEach(({ track }, idx) => {
+            const label = track.label || track.language || `Track ${idx + 1}`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'menu-item';
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', String(track.mode === 'showing'));
+            btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
+            btn.addEventListener('click', () => {
+              captionTracks.forEach(item => {
+                item.track.mode = item.track === track ? 'showing' : 'disabled';
+              });
+              syncSubtitleMenu();
+              closeAllMenus();
+            });
+            subtitleItems.appendChild(btn);
+          });
+
+          const div = document.createElement('div');
+          div.className = 'menu-divider';
+          subtitleItems.appendChild(div);
+        } else {
+          const note = document.createElement('div');
+          note.className = 'menu-note';
+          note.textContent = isMkvFile
+            ? 'Browsers cannot read embedded MKV subtitles. Load an .srt/.vtt file or open in VLC/MX Player.'
+            : 'No subtitle tracks in this stream. Load a local .srt or .vtt file.';
+          subtitleItems.appendChild(note);
+        }
+
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'menu-action';
+        loadBtn.textContent = '+ Load .srt / .vtt file';
+        loadBtn.addEventListener('click', () => {
+          closeAllMenus();
+          subtitleFileInput.click();
         });
+        subtitleItems.appendChild(loadBtn);
+
+        if (isMkvFile && captionTracks.length === 0) {
+          const vlcBtn = document.createElement('button');
+          vlcBtn.type = 'button';
+          vlcBtn.className = 'menu-action';
+          vlcBtn.textContent = 'Open in VLC for MKV subs';
+          vlcBtn.addEventListener('click', () => {
+            closeAllMenus();
+            PLAYER_ACTIONS.vlc();
+          });
+          subtitleItems.appendChild(vlcBtn);
+        }
       }
 
       if (media.textTracks) {
@@ -2329,13 +2464,15 @@
 
       subtitleBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        syncSubtitleMenu();
         toggleMenu(subtitleMenu, subtitleBtn);
       });
 
-      // Audio Tracks (shown ONLY when media.audioTracks is supported & >1 track)
+      // Audio Tracks (live switching when browser exposes audioTracks; honest MKV external-player helper otherwise)
       function syncAudioTracksMenu() {
         const tracks = media.audioTracks;
-        if (!tracks || tracks.length <= 1) {
+        const hasMultiAudio = Boolean(tracks && tracks.length > 1);
+        if (CONFIG.mediaTag === 'audio' || (!hasMultiAudio && !isMkvFile)) {
           audioTrackWrap.hidden = true;
           return;
         }
@@ -2343,23 +2480,50 @@
         audioTrackItems.innerHTML = '';
         const checkSvg = '<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
-        for (let i = 0; i < tracks.length; i++) {
-          const track = tracks[i];
-          const label = track.label || track.language || `Audio ${i + 1}`;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'menu-item';
-          btn.setAttribute('role', 'menuitemradio');
-          btn.setAttribute('aria-checked', String(Boolean(track.enabled)));
-          btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
-          btn.addEventListener('click', () => {
-            for (let j = 0; j < tracks.length; j++) {
-              tracks[j].enabled = j === i;
-            }
-            syncAudioTracksMenu();
+        if (hasMultiAudio) {
+          for (let i = 0; i < tracks.length; i++) {
+            const track = tracks[i];
+            const label = track.label || track.language || `Audio ${i + 1}`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'menu-item';
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', String(Boolean(track.enabled)));
+            btn.innerHTML = `<span>${escapeHtml(label)}</span>${checkSvg}`;
+            btn.addEventListener('click', () => {
+              for (let j = 0; j < tracks.length; j++) {
+                tracks[j].enabled = j === i;
+              }
+              syncAudioTracksMenu();
+              closeAllMenus();
+            });
+            audioTrackItems.appendChild(btn);
+          }
+        } else {
+          const note = document.createElement('div');
+          note.className = 'menu-note';
+          note.textContent = 'This browser does not expose embedded MKV audio tracks. Switch tracks in VLC or MX Player:';
+          audioTrackItems.appendChild(note);
+
+          const vlcBtn = document.createElement('button');
+          vlcBtn.type = 'button';
+          vlcBtn.className = 'menu-action';
+          vlcBtn.textContent = 'Open in VLC Player';
+          vlcBtn.addEventListener('click', () => {
             closeAllMenus();
+            PLAYER_ACTIONS.vlc();
           });
-          audioTrackItems.appendChild(btn);
+          audioTrackItems.appendChild(vlcBtn);
+
+          const mxBtn = document.createElement('button');
+          mxBtn.type = 'button';
+          mxBtn.className = 'menu-action';
+          mxBtn.textContent = 'Open in MX Player';
+          mxBtn.addEventListener('click', () => {
+            closeAllMenus();
+            PLAYER_ACTIONS.mx();
+          });
+          audioTrackItems.appendChild(mxBtn);
         }
       }
 
@@ -2371,6 +2535,7 @@
 
       audioTrackBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        syncAudioTracksMenu();
         toggleMenu(audioTrackMenu, audioTrackBtn);
       });
 
@@ -2413,28 +2578,62 @@
         }
       }
 
-      // Fullscreen
+      // Fullscreen + Landscape Orientation Lock on Mobile
+      async function lockLandscapeIfSupported() {
+        try {
+          const isPortraitVideo = media.videoHeight > 0 && media.videoWidth > 0 && media.videoHeight > media.videoWidth;
+          if (isPortraitVideo) return;
+          if (screen.orientation && typeof screen.orientation.lock === 'function') {
+            await screen.orientation.lock('landscape');
+          }
+        } catch {
+          // Orientation lock is only supported in fullscreen on mobile browsers
+        }
+      }
+
+      function unlockOrientationIfSupported() {
+        try {
+          if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+            screen.orientation.unlock();
+          }
+        } catch {
+          // Ignore on unsupported browsers
+        }
+      }
+
       function updateFullscreenUI() {
         const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
         setHidden(iconFsEnter, isFs);
         setHidden(iconFsExit, !isFs);
         fullscreenBtn.setAttribute('aria-label', isFs ? 'Exit fullscreen' : 'Enter fullscreen');
         fullscreenBtn.setAttribute('aria-pressed', String(isFs));
+        if (isFs) {
+          lockLandscapeIfSupported();
+        } else {
+          unlockOrientationIfSupported();
+        }
       }
 
       async function toggleFullscreen() {
         if (CONFIG.mediaTag === 'audio') return;
         try {
           if (document.fullscreenElement || document.webkitFullscreenElement) {
+            unlockOrientationIfSupported();
             if (document.exitFullscreen) {
               await document.exitFullscreen();
             } else if (document.webkitExitFullscreen) {
               document.webkitExitFullscreen();
             }
           } else if (shell.requestFullscreen) {
-            await shell.requestFullscreen();
+            try {
+              await shell.requestFullscreen({ navigationUI: 'hide' });
+            } catch {
+              await shell.requestFullscreen();
+            }
+            await lockLandscapeIfSupported();
           } else if (shell.webkitRequestFullscreen) {
             shell.webkitRequestFullscreen();
+            setTimeout(lockLandscapeIfSupported, 150);
           } else if (typeof media.webkitEnterFullscreen === 'function') {
             media.webkitEnterFullscreen();
           }
@@ -2521,6 +2720,8 @@
           return;
         }
         const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+        if (isTouch) lastTouchInteractionAt = Date.now();
+        const wasControlsVisible = shell.classList.contains('controls-visible');
         const now = Date.now();
         const isDoubleTap = (now - lastTapTime < 310) && lastTapSide === side;
 
@@ -2536,15 +2737,19 @@
 
         if (isTouch) {
           clearTimeout(singleTapTimer);
+          if (isAnyMenuOpen()) {
+            closeAllMenus();
+            showControls(true);
+            return;
+          }
+          if (!wasControlsVisible) {
+            // Reveal controls immediately on tap without waiting for double-tap timer
+            showControls(true);
+            return;
+          }
           singleTapTimer = setTimeout(() => {
-            if (isAnyMenuOpen()) {
-              closeAllMenus();
-              return;
-            }
-            if (shell.classList.contains('controls-visible') && !media.paused) {
+            if (!media.paused && !isScrubbing && !isAnyMenuOpen()) {
               hideControlsNow();
-            } else {
-              showControls(true);
             }
           }, 260);
         } else {
@@ -2560,6 +2765,14 @@
         }
       }
 
+      shell.addEventListener('touchstart', () => {
+        lastTouchInteractionAt = Date.now();
+      }, { passive: true });
+
+      playerControls.addEventListener('pointerdown', () => {
+        showControls(true);
+      }, { passive: true });
+
       gestureLeft.addEventListener('pointerup', (e) => handleZonePointerUp('left', e));
       gestureRight.addEventListener('pointerup', (e) => handleZonePointerUp('right', e));
 
@@ -2571,8 +2784,10 @@
         if (e.pointerType !== 'touch') toggleFullscreen();
       });
 
-      shell.addEventListener('mousemove', () => {
-        if (!media.paused) showControls(true);
+      shell.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'mouse' && Date.now() - lastTouchInteractionAt > 800 && !media.paused) {
+          showControls(true);
+        }
       });
 
       shell.addEventListener('mouseleave', () => {
@@ -2819,7 +3034,12 @@
         }
       });
 
-      window.addEventListener('pagehide', savePlaybackPosition);
+      window.addEventListener('pagehide', () => {
+        savePlaybackPosition();
+        for (const url of loadedSubtitleUrls) {
+          URL.revokeObjectURL(url);
+        }
+      });
 
       // Button Bindings
       centerPlayBtn.addEventListener('click', togglePlay);
@@ -3011,6 +3231,8 @@
       buildSpeedMenu();
       applySavedVolume();
       initPipSupport();
+      syncSubtitleMenu();
+      syncAudioTracksMenu();
       updatePlayState();
       updateTimelineUI();
     })();
