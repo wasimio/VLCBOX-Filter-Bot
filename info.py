@@ -62,7 +62,7 @@ DELETE_CHANNELS = [int(dch) if id_pattern.search(dch) else dch for dch in enviro
 
 
 # MongoDB information
-DATABASE_URI = environ.get('DATABASE_URI', "mongodb+srv://wasimakhtarme_db_user:2O1bq8T9E57g9TbC@cluster0.vo1yybp.mongodb.net/")   # IF Multiple Database Is False Then Fill Only This Database Url.
+DATABASE_URI = environ.get('DATABASE_URI', "mongodb+srv://vlcbotuser:43xBUp8pyAEMKdJ4@vlcbox-cluster.mqjtn7r.mongodb.net/")   # IF Multiple Database Is False Then Fill Only This Database Url.
 DATABASE_NAME = environ.get('DATABASE_NAME', "vlcboxfilterbot")
 COLLECTION_NAME = environ.get('COLLECTION_NAME', 'vlcboxcollection')
 
