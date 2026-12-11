@@ -19,6 +19,22 @@ from database.connections_mdb import mydb, active_connection, all_connections, d
 from database.gfilters_mdb import find_gfilter, get_gfilters, del_allg
 from urllib.parse import quote_plus
 from VLCBox.util.file_properties import get_name, get_hash, get_media_file_size
+from VLCBox.util.rich_message import (
+    answer_callback_safe,
+    delete_message_safe,
+    edit_rich_message,
+    is_rich_messages_enabled,
+    send_rich_message,
+)
+from VLCBox.util.rich_templates import (
+    build_about_rich_message,
+    build_filter_picker_rich_message,
+    build_group_fsub_rich_message,
+    build_help_rich_message,
+    build_menu_rich_message,
+    build_search_results_rich_message,
+    build_start_rich_message,
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.ERROR)
@@ -31,6 +47,330 @@ BUTTONS0 = {}
 BUTTONS1 = {}
 BUTTONS2 = {}
 SPELL_CHECK = {}
+SEARCH_OWNERS = {}
+SEARCH_CONTEXT = {}
+_CB_DEDUP = {}
+_MAX_STATE_ENTRIES = 2000
+
+_DEBOUNCED_CB_EXACT = {
+    "start", "clone", "filters", "global_filters", "help", "about",
+    "subscription", "manuelfilter", "button", "autofilter", "coct",
+    "admin", "store_file", "r_txt", "s_txt", "extra", "stats",
+    "shortlink_info", "tele", "ytdl", "share", "song", "json", "sticker",
+    "tamil_info", "english_info", "hindi_info", "telugu_info",
+    "malayalam_info", "urdu_info", "bangladesh_info", "kannada_info",
+    "gujarati_info",
+}
+
+
+def _trim_dict_if_needed(store: dict) -> None:
+    """Keep in-memory callback/search tracking bounded for Heroku memory safety."""
+    while len(store) > _MAX_STATE_ENTRIES:
+        oldest = next(iter(store), None)
+        if oldest is None:
+            break
+        store.pop(oldest, None)
+
+
+def _record_search_owner(
+    key: str,
+    chat_id: int,
+    msg_id: Optional[int],
+    req: int,
+    context: Optional[dict] = None,
+) -> None:
+    """Remember requester ID and search metadata by both key and sent message ID."""
+    if key:
+        SEARCH_OWNERS[key] = req
+        if context is not None:
+            SEARCH_CONTEXT[key] = context
+    if chat_id is not None and msg_id:
+        msg_key = f"msg:{chat_id}:{msg_id}"
+        SEARCH_OWNERS[msg_key] = req
+        if context is not None:
+            SEARCH_CONTEXT[msg_key] = context
+    _trim_dict_if_needed(SEARCH_OWNERS)
+    _trim_dict_if_needed(SEARCH_CONTEXT)
+
+
+def _check_search_owner(query: CallbackQuery, key: Optional[str] = None, explicit_req: Optional[int] = None) -> bool:
+    """Verify the user pressing a search/filter/pagination button owns that search."""
+    user_id = query.from_user.id if getattr(query, "from_user", None) else 0
+    expected = explicit_req if explicit_req not in (None, "") else None
+    if expected is None and key:
+        expected = SEARCH_OWNERS.get(key)
+    if expected is None and getattr(query, "message", None):
+        msg_key = f"msg:{query.message.chat.id}:{query.message.id}"
+        expected = SEARCH_OWNERS.get(msg_key)
+    if expected is None and getattr(query, "message", None) and getattr(query.message, "reply_to_message", None):
+        r_user = getattr(query.message.reply_to_message, "from_user", None)
+        if r_user:
+            expected = r_user.id
+    if expected in (None, 0):
+        return True
+    return int(user_id) == int(expected)
+
+
+def _is_duplicate_cb(query: CallbackQuery, ttl: float = 0.8) -> bool:
+    """Prevent rapid double-tap races on navigation and picker callbacks."""
+    data = getattr(query, "data", "") or ""
+    if data not in _DEBOUNCED_CB_EXACT and not data.startswith((
+        "next_", "years#", "fy#", "episodes#", "fe#",
+        "languages#", "fl#", "seasons#", "fs#", "qualities#",
+    )):
+        return False
+    try:
+        now = asyncio.get_running_loop().time()
+    except RuntimeError:
+        return False
+    msg = getattr(query, "message", None)
+    chat_id = msg.chat.id if msg and getattr(msg, "chat", None) else 0
+    msg_id = msg.id if msg else 0
+    user_id = query.from_user.id if getattr(query, "from_user", None) else 0
+    dedup_key = (user_id, chat_id, msg_id, data)
+    prev = _CB_DEDUP.get(dedup_key)
+    if prev is not None and (now - prev) < ttl:
+        return True
+    _CB_DEDUP[dedup_key] = now
+    if len(_CB_DEDUP) > _MAX_STATE_ENTRIES:
+        cutoff = now - ttl * 5
+        stale = [k for k, ts in _CB_DEDUP.items() if ts < cutoff]
+        for k in stale:
+            _CB_DEDUP.pop(k, None)
+        _trim_dict_if_needed(_CB_DEDUP)
+    return False
+
+
+async def _edit_search_results_message(
+    client: Client,
+    query: CallbackQuery,
+    *,
+    key: str,
+    search: str,
+    files: list,
+    btn: list,
+    total_results: int,
+    settings: dict,
+) -> None:
+    """Update paginated or filtered search results via Rich Message with legacy fallback."""
+    msg = query.message
+    if not msg:
+        return
+    msg_key = f"msg:{msg.chat.id}:{msg.id}"
+    ctx = SEARCH_CONTEXT.get(key) or SEARCH_CONTEXT.get(msg_key) or {}
+    imdb = ctx.get("imdb")
+    chat_title = getattr(msg.chat, "title", None) or ctx.get("chat_title")
+    owner = ctx.get("req", SEARCH_OWNERS.get(key, SEARCH_OWNERS.get(msg_key, query.from_user.id)))
+
+    if is_rich_messages_enabled() and not getattr(msg, "photo", None):
+        try:
+            has_poster = bool(imdb and imdb.get("poster"))
+            rich_msg = build_search_results_rich_message(
+                search=search,
+                from_user=query.from_user,
+                chat_title=chat_title,
+                total_results=int(total_results),
+                files=files,
+                button_rows=btn,
+                button_mode=bool(settings.get("button", True)),
+                bot_username=temp.U_NAME,
+                chat_id_str=str(msg.chat.id).replace("-", "00"),
+                size_fn=get_size,
+                imdb=imdb,
+                include_poster=has_poster,
+            )
+            edited = await edit_rich_message(client, msg.chat.id, msg.id, rich_msg)
+            if not edited and has_poster:
+                rich_msg_no_poster = build_search_results_rich_message(
+                    search=search,
+                    from_user=query.from_user,
+                    chat_title=chat_title,
+                    total_results=int(total_results),
+                    files=files,
+                    button_rows=btn,
+                    button_mode=bool(settings.get("button", True)),
+                    bot_username=temp.U_NAME,
+                    chat_id_str=str(msg.chat.id).replace("-", "00"),
+                    size_fn=get_size,
+                    imdb=imdb,
+                    include_poster=False,
+                )
+                edited = await edit_rich_message(client, msg.chat.id, msg.id, rich_msg_no_poster)
+            if edited:
+                _record_search_owner(
+                    key,
+                    msg.chat.id,
+                    msg.id,
+                    owner,
+                    context={**ctx, "search": search, "total": int(total_results), "chat_title": chat_title, "req": owner},
+                )
+                return
+        except Exception as exc:
+            logger.warning("Rich search edit fallback (%s)", type(exc).__name__)
+
+    if not settings.get("button", True):
+        cap = await get_cap(settings, "0.00", files, query, total_results, search)
+        try:
+            await msg.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
+        except MessageNotModified:
+            pass
+    else:
+        try:
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+        except MessageNotModified:
+            pass
+
+
+async def _edit_filter_picker_message(
+    client: Client,
+    query: CallbackQuery,
+    *,
+    title: str,
+    search: str,
+    btn: list,
+) -> None:
+    """Switch a search message to a filter picker (Years/Languages/Quality/Seasons/Episodes)."""
+    msg = query.message
+    if not msg:
+        await answer_callback_safe(query)
+        return
+    if is_rich_messages_enabled() and not getattr(msg, "photo", None):
+        rich_picker = build_filter_picker_rich_message(title, search, btn)
+        if await edit_rich_message(client, msg.chat.id, msg.id, rich_picker):
+            await answer_callback_safe(query)
+            return
+    try:
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
+    except MessageNotModified:
+        pass
+    await answer_callback_safe(query)
+
+
+async def _render_cb_menu(
+    client: Client,
+    query: CallbackQuery,
+    *,
+    title: str,
+    legacy_text: str,
+    button_rows: list,
+    rich_msg: dict = None,
+    answer_text: str = None,
+) -> None:
+    """Safely render a navigation menu on either a Rich Message or legacy photo/text message."""
+    await answer_callback_safe(query, answer_text)
+    reply_markup = InlineKeyboardMarkup(button_rows)
+    if rich_msg is None and is_rich_messages_enabled():
+        rich_msg = build_menu_rich_message(title, legacy_text, button_rows)
+
+    msg = getattr(query, "message", None)
+    if not msg:
+        if rich_msg and await send_rich_message(client, query.from_user.id, rich_msg):
+            return
+        try:
+            await client.send_photo(
+                query.from_user.id,
+                photo=random.choice(PICS),
+                caption=legacy_text,
+                reply_markup=reply_markup,
+                parse_mode=enums.ParseMode.HTML,
+            )
+        except Exception as exc:
+            logger.warning("Fallback menu send failed: %s", type(exc).__name__)
+        return
+
+    has_media = bool(getattr(msg, "photo", None) or getattr(msg, "media", None))
+    if is_rich_messages_enabled() and rich_msg and not has_media:
+        if await edit_rich_message(client, msg.chat.id, msg.id, rich_msg):
+            return
+
+    if has_media:
+        try:
+            await client.edit_message_media(
+                msg.chat.id,
+                msg.id,
+                InputMediaPhoto(
+                    random.choice(PICS),
+                    caption=legacy_text,
+                    parse_mode=enums.ParseMode.HTML,
+                ),
+                reply_markup=reply_markup,
+            )
+            return
+        except MessageNotModified:
+            return
+        except Exception as exc:
+            logger.warning("Atomic media edit failed (%s); falling back to text edit", type(exc).__name__)
+
+    try:
+        await msg.edit_text(
+            text=legacy_text,
+            reply_markup=reply_markup,
+            parse_mode=enums.ParseMode.HTML,
+        )
+        return
+    except MessageNotModified:
+        return
+    except Exception as exc:
+        logger.warning("Text edit failed (%s); falling back to media/new send", type(exc).__name__)
+
+    try:
+        await client.edit_message_media(
+            msg.chat.id,
+            msg.id,
+            InputMediaPhoto(
+                random.choice(PICS),
+                caption=legacy_text,
+                parse_mode=enums.ParseMode.HTML,
+            ),
+            reply_markup=reply_markup,
+        )
+        return
+    except MessageNotModified:
+        return
+    except Exception:
+        pass
+
+    if rich_msg and await send_rich_message(client, msg.chat.id, rich_msg):
+        return
+    try:
+        await client.send_message(
+            chat_id=msg.chat.id,
+            text=legacy_text,
+            reply_markup=reply_markup,
+            parse_mode=enums.ParseMode.HTML,
+        )
+    except Exception as exc:
+        logger.warning("Menu fallback send failed: %s", type(exc).__name__)
+
+
+_SIMPLE_MENU_SPECS = {
+    "clone": ("🤖 Create Your Own Clone Bot", lambda q: script.CLONE_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='start')]]),
+    "filters": ("🧰 Filters Guide", lambda q: script.ALL_FILTERS.format(q.from_user.mention), lambda: [[InlineKeyboardButton('Mᴀɴᴜᴀʟ FIʟᴛᴇʀ', callback_data='manuelfilter'), InlineKeyboardButton('Aᴜᴛᴏ FIʟᴛᴇʀ', callback_data='autofilter')], [InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('Gʟᴏʙᴀʟ Fɪʟᴛᴇʀs', callback_data='global_filters')]]),
+    "global_filters": ("🌐 Global Filters", lambda q: script.GFILTER_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters')]]),
+    "subscription": ("💎 Premium & Referral", lambda q: script.SUBSCRIPTION_TXT.format(REFERAL_PREMEIUM_TIME, temp.U_NAME, q.from_user.id, REFERAL_COUNT), lambda: [[InlineKeyboardButton('⇚Back', callback_data='start')]]),
+    "manuelfilter": ("🛠️ Manual Filters", lambda q: script.MANUELFILTER_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters'), InlineKeyboardButton('Bᴜᴛᴛᴏɴs', callback_data='button')]]),
+    "button": ("🔘 Filter Buttons", lambda q: script.BUTTON_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='manuelfilter')]]),
+    "autofilter": ("⚡ Auto Filter", lambda q: script.AUTOFILTER_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters')]]),
+    "coct": ("🔗 Connections", lambda q: script.CONNECTION_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')]]),
+    "admin": ("⚙️ Admin Only", lambda q: script.ADMIN_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'), InlineKeyboardButton('ᴇxᴛʀᴀ', callback_data='extra')]]),
+    "store_file": ("📦 File Store", lambda q: script.FILE_STORE_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')]]),
+    "r_txt": ("✏️ File Rename", lambda q: script.RENAME_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')]]),
+    "s_txt": ("🎬 Stream & Download", lambda q: script.STREAM_TXT, lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')]]),
+    "extra": ("🧩 Extra Modules", lambda q: script.EXTRAMOD_TXT.format(OWNER_LNK, CHNL_LNK), lambda: [[InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='admin')]]),
+    "tele": ("🖼️ Telegraph", lambda q: script.TELE_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "share": ("📤 Share Text", lambda q: script.SHARE_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "song": ("🎵 Song Download", lambda q: script.SONG_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "sticker": ("🏷️ Sticker ID", lambda q: script.STICKER_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "tamil_info": ("🎬 Tamil Guide", lambda q: script.TAMIL_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "english_info": ("🎬 English Guide", lambda q: script.ENGLISH_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "hindi_info": ("🎬 Hindi Guide", lambda q: script.HINDI_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "telugu_info": ("🎬 Telugu Guide", lambda q: script.TELUGU_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "malayalam_info": ("🎬 Malayalam Guide", lambda q: script.MALAYALAM_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "urdu_info": ("🎬 Urdu Guide", lambda q: script.URDU_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "bangladesh_info": ("🎬 Bangla Guide", lambda q: script.BANGLADESH_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "kannada_info": ("🎬 Kannada Guide", lambda q: script.KANNADA_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "gujarati_info": ("🎬 Gujarati Guide", lambda q: script.GUJARATI_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+}
 
 @MainBot.on_message(filters.group & filters.text & filters.incoming)
 async def give_filter(client, message):
@@ -44,6 +384,14 @@ async def give_filter(client, message):
                 if btn:
                     btn.append([InlineKeyboardButton("Unmute Me 🔕", callback_data=f"unmuteme#{int(user_id)}")])
                     await client.restrict_chat_member(chatid, message.from_user.id, ChatPermissions(can_send_messages=False))
+                    rich_fsub = build_group_fsub_rich_message(message.from_user, btn)
+                    if await send_rich_message(
+                        client,
+                        chatid,
+                        rich_fsub,
+                        reply_to_message_id=message.id,
+                    ):
+                        return
                     await message.reply_photo(photo=random.choice(PICS), caption=f"👋 Hello {message.from_user.mention},\n\nPlease join the channel then click on unmute me button. 😇", reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
                     return
             except Exception as e:
@@ -86,18 +434,19 @@ async def pm_text(bot, message):
     
 @MainBot.on_callback_query(filters.regex(r"^next"))
 async def next_page(bot, query):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     ident, req, key, offset = query.data.split("_")
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-    if int(req) not in [query.from_user.id, 0]:
-        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    if not _check_search_owner(query, key, explicit_req=int(req)):
+        return await answer_callback_safe(query, script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         offset = int(offset)
     except:
         offset = 0
     search = FRESH.get(key)
-   # if not search:
-      #  await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name),show_alert=True)
-       # return
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
 
     files, n_offset, total = await get_search_results(query.message.chat.id, search, offset=offset, filter=True)
     try:
@@ -212,23 +561,17 @@ async def next_page(bot, query):
                     InlineKeyboardButton("𝐍𝐄𝐗𝐓 ➪", callback_data=f"next_{req}_{key}_{n_offset}")
                 ],
             )
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        cap = await get_cap(settings, remaining_seconds, files, query, total, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup(btn)
-            )
-        except MessageNotModified:
-            pass
-    await query.answer()
+    await _edit_search_results_message(
+        bot,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
 
 @MainBot.on_callback_query(filters.regex(r"^spol"))
 async def advantage_spoll_choker(bot, query):
@@ -266,17 +609,19 @@ async def advantage_spoll_choker(bot, query):
 # Year 
 @MainBot.on_callback_query(filters.regex(r"^years#"))
 async def years_cb_handler(client: Client, query: CallbackQuery):
-
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    raw_search = search
     try:
         search = search.replace(' ', '_')
     except:
@@ -306,18 +651,23 @@ async def years_cb_handler(client: Client, query: CallbackQuery):
     offset = 0
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fy#homepage#{key}")])
 
-    try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup(btn)
-        )
-    except MessageNotModified:
-        pass
+    await _edit_filter_picker_message(client, query, title="📅 Select Release Year", search=raw_search, btn=btn)
 
 @MainBot.on_callback_query(filters.regex(r"^fy#"))
 async def filter_yearss_cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, lang, key = query.data.split("#")
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         search = search.replace(' ', '_')
     except:
@@ -330,14 +680,6 @@ async def filter_yearss_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
-    try:
-        if int(req) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
     if lang != "homepage":
         search = f"{search} {lang}" 
     BUTTONS[key] = search
@@ -410,39 +752,35 @@ async def filter_yearss_cb_handler(client: Client, query: CallbackQuery):
         offset = 0
         btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fy#homepage#{key}")])
     
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        cap = await get_cap(settings, remaining_seconds, files, query, total_results, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup(btn)
-            )
-        except MessageNotModified:
-            pass
-    await query.answer()  
+    await _edit_search_results_message(
+        client,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total_results,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
 
 # Episode
 
 @MainBot.on_callback_query(filters.regex(r"^episodes#"))
 async def episodes_cb_handler(client: Client, query: CallbackQuery):
-
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    raw_search = search
     try:
         search = search.replace(' ', '_')
     except:
@@ -472,18 +810,23 @@ async def episodes_cb_handler(client: Client, query: CallbackQuery):
     offset = 0
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fe#homepage#{key}")])
 
-    try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup(btn)
-        )
-    except MessageNotModified:
-        pass
+    await _edit_filter_picker_message(client, query, title="🎞️ Select Episode", search=raw_search, btn=btn)
 
 @MainBot.on_callback_query(filters.regex(r"^fe#"))
 async def filter_episodes_cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, lang, key = query.data.split("#")
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         search = search.replace(' ', '_')
     except:
@@ -496,14 +839,6 @@ async def filter_episodes_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
-    try:
-        if int(req) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
     if lang != "homepage":
         search = f"{search} {lang}" 
     BUTTONS[key] = search
@@ -576,41 +911,36 @@ async def filter_episodes_cb_handler(client: Client, query: CallbackQuery):
         offset = 0
         btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fe#homepage#{key}")])
     
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        cap = await get_cap(settings, remaining_seconds, files, query, total_results, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup(btn)
-            )
-        except MessageNotModified:
-            pass
-    await query.answer()
-    
+    await _edit_search_results_message(
+        client,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total_results,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
 
 
 #languages
 
 @MainBot.on_callback_query(filters.regex(r"^languages#"))
 async def languages_cb_handler(client: Client, query: CallbackQuery):
-
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    raw_search = search
     try:
         search = search.replace(' ', '_')
     except:
@@ -640,18 +970,23 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     offset = 0
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ​↭", callback_data=f"fl#homepage#{key}")])
 
-    try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup(btn)
-        )
-    except MessageNotModified:
-        pass
+    await _edit_filter_picker_message(client, query, title="🗣️ Select Language", search=raw_search, btn=btn)
 
 @MainBot.on_callback_query(filters.regex(r"^fl#"))
 async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, lang, key = query.data.split("#")
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         search = search.replace(' ', '_')
     except:
@@ -664,14 +999,6 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
-    try:
-        if int(req) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
     if lang != "homepage":
         search = f"{search} {lang}" 
     BUTTONS[key] = search
@@ -744,40 +1071,34 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
         offset = 0
         btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fl#homepage#{key}")])
     
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        cap = await get_cap(settings, remaining_seconds, files, query, total_results, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup(btn)
-            )
-        except MessageNotModified:
-            pass
-    await query.answer()
-    
-    
-    
+    await _edit_search_results_message(
+        client,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total_results,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
+
+
 @MainBot.on_callback_query(filters.regex(r"^seasons#"))
 async def seasons_cb_handler(client: Client, query: CallbackQuery):
-
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
-    
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    raw_search = search
     BUTTONS[key] = None
     try:
         search = search.replace(' ', '_')
@@ -808,18 +1129,23 @@ async def seasons_cb_handler(client: Client, query: CallbackQuery):
     offset = 0
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ​↭", callback_data=f"next_{req}_{key}_{offset}")])
 
-    try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup(btn)
-        )
-    except MessageNotModified:
-        pass
+    await _edit_filter_picker_message(client, query, title="📺 Select Season", search=raw_search, btn=btn)
 
 @MainBot.on_callback_query(filters.regex(r"^fs#"))
 async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, seas, key = query.data.split("#")
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=True,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         search = search.replace(' ', '_')
     except:
@@ -838,15 +1164,7 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
-    try:
-        if int(req) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
-    
+
     searchagn = search
     search1 = search
     search2 = search
@@ -915,40 +1233,39 @@ async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton("ʟᴀɴɢᴜᴀɢᴇs", callback_data=f"languages#{key}"),
             InlineKeyboardButton("ʏᴇᴀʀs", callback_data=f"years#{key}")
         ])
-    if lang != "homepage":
+    if seas != "homepage":
         req = query.from_user.id
         offset = 0
         btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"next_{req}_{key}_{offset}")])
     
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        total_results = len(files)
-        cap = await get_cap(settings, remaining_seconds, files, query, total_results, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
-        except MessageNotModified:
-            pass
+    total_results = len(files)
+    await _edit_search_results_message(
+        client,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total_results,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
 
 @MainBot.on_callback_query(filters.regex(r"^qualities#"))
 async def qualities_cb_handler(client: Client, query: CallbackQuery):
-
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=False,
-            )
-    except:
-        pass
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=False,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
+    raw_search = search
     try:
         search = search.replace(' ', '_')
     except:
@@ -978,13 +1295,22 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     offset = 0
     btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"fl#homepage#{key}")])
 
-    await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
-    
+    await _edit_filter_picker_message(client, query, title="🎞️ Select Quality", search=raw_search, btn=btn)
 
 @MainBot.on_callback_query(filters.regex(r"^fl#"))
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     _, qual, key = query.data.split("#")
+    if not _check_search_owner(query, key):
+        return await answer_callback_safe(
+            query,
+            f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
+            show_alert=False,
+        )
     search = FRESH.get(key)
+    if not search:
+        return await answer_callback_safe(query, script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         search = search.replace(' ', '_')
     except:
@@ -997,16 +1323,8 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     req = query.from_user.id
     chat_id = query.message.chat.id
     message = query.message
-    try:
-        if int(req) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ{query.from_user.first_name},\nᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇQᴜᴇꜱᴛ,\nʀᴇQᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=False,
-            )
-    except:
-        pass
     searchagain = search
-    if lang != "homepage":
+    if qual != "homepage":
         search = f"{search} {qual}" 
     BUTTONS[key] = search
 
@@ -1074,31 +1392,33 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
         btn.append(
             [InlineKeyboardButton(text="😶 ɴᴏ ᴍᴏʀᴇ ᴘᴀɢᴇꜱ ᴀᴠᴀɪʟᴀʙʟᴇ 😶",callback_data="pages")]
         )
-    if lang != "homepage":
+    if qual != "homepage":
         req = query.from_user.id
         offset = 0
         btn.append([InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ ↭", callback_data=f"next_{req}_{key}_{offset}")])
     
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        total_results = len(files)
-        cap = await get_cap(settings, remaining_seconds, files, query, total_results, search)
-        try:
-            await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        except MessageNotModified:
-            pass
-    else:
-        try:
-            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
-        except MessageNotModified:
-            pass
+    total_results = len(files)
+    await _edit_search_results_message(
+        client,
+        query,
+        key=key,
+        search=search,
+        files=files,
+        btn=btn,
+        total_results=total_results,
+        settings=settings,
+    )
+    await answer_callback_safe(query)
                 
 @MainBot.on_callback_query()
 async def cb_handler(client: Client, query: CallbackQuery):
+    if _is_duplicate_cb(query):
+        return await answer_callback_safe(query)
     if query.data == "close_data":
-        await query.message.delete()
+        if getattr(query, "message", None):
+            await delete_message_safe(client, query.message.chat.id, query.message.id)
+        await answer_callback_safe(query)
+        return
     elif query.data == "get_trail":
         user_id = query.from_user.id
         free_trial_status = await db.get_free_trial_status(user_id)
@@ -1336,14 +1656,19 @@ async def cb_handler(client: Client, query: CallbackQuery):
         
     if query.data.startswith("file"):
         clicked = query.from_user.id
-        try:
-            typed = query.message.reply_to_message.from_user.id
-        except:
-            typed = query.from_user.id
+        msg_owner = SEARCH_OWNERS.get(f"msg:{query.message.chat.id}:{query.message.id}") if getattr(query, "message", None) else None
+        if msg_owner is not None:
+            typed = msg_owner
+        else:
+            try:
+                typed = query.message.reply_to_message.from_user.id
+            except:
+                typed = query.from_user.id
+        is_owner = (typed == 0) or (clicked == typed)
         ident, file_id = query.data.split("#")
         files_ = await get_file_details(file_id)
         if not files_:
-            return await query.answer('Nᴏ sᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛ.')
+            return await answer_callback_safe(query, 'Nᴏ sᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛ.', show_alert=True)
         files = files_
         title = files["file_name"]
         size = get_size(files["file_size"])
@@ -1362,37 +1687,42 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
         try:
             if settings['is_shortlink'] and not await db.has_premium_access(query.from_user.id) and not VERIFY:
-                if clicked == typed:
+                if is_owner:
                     temp.SHORT[clicked] = query.message.chat.id
                     # Encode chat_id into URL so it survives bot restarts (temp.SHORT is in-memory)
                     chat_id_str = str(query.message.chat.id).replace("-", "00")
                     await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=short_{chat_id_str}_{file_id}")
                     return
                 else:
-                    await query.answer(f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
+                    await answer_callback_safe(query, f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
+                    return
             elif settings['is_shortlink'] and await db.has_premium_access(query.from_user.id) and not VERIFY:
-                if clicked == typed:
+                if is_owner:
                     await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
                     return
                 else:
-                    await query.answer(f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
-                    
+                    await answer_callback_safe(query, f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
+                    return
+
             else:
-                if clicked == typed:
+                if is_owner:
                     await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
                     return
                 else:
-                    await query.answer(f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
+                    await answer_callback_safe(query, f"Hᴇʏ {query.from_user.first_name}, Tʜɪs Is Nᴏᴛ Yᴏᴜʀ Mᴏᴠɪᴇ Rᴇǫᴜᴇsᴛ. Rᴇǫᴜᴇsᴛ Yᴏᴜʀ's !", show_alert=True)
+                    return
         except UserIsBlocked:
-            await query.answer('Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴍᴀʜɴ !', show_alert=True)
+            await answer_callback_safe(query, 'Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴍᴀʜɴ !', show_alert=True)
         except PeerIdInvalid:
-            await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
+            await answer_callback_safe(query, url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
         except Exception as e:
-            await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
-            
+            await answer_callback_safe(query, url=f"https://telegram.me/{temp.U_NAME}?start={ident}_{file_id}")
+
     elif query.data.startswith("sendfiles"):
         clicked = query.from_user.id
         ident, key = query.data.split("#")
+        if not _check_search_owner(query, key):
+            return await answer_callback_safe(query, script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
         chat_id = query.message.chat.id
         chat_id_str = str(chat_id).replace("-", "00")
         settings = await get_settings(chat_id)
@@ -1402,43 +1732,45 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles1_{chat_id_str}_{key}")
             elif settings['is_shortlink'] and await db.has_premium_access(query.from_user.id) and not VERIFY:
                 await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={pre}_{key}")
-                return 
             else:
                 await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start={pre}_{key}")
         except UserIsBlocked:
-            await query.answer('Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴍᴀʜɴ !', show_alert=True)
+            await answer_callback_safe(query, 'Uɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ ᴍᴀʜɴ !', show_alert=True)
         except PeerIdInvalid:
-            await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles3_{chat_id_str}_{key}")
+            await answer_callback_safe(query, url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles3_{chat_id_str}_{key}")
         except Exception as e:
             logger.exception(e)
-            await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles4_{chat_id_str}_{key}")
+            await answer_callback_safe(query, url=f"https://telegram.me/{temp.U_NAME}?start=sendfiles4_{chat_id_str}_{key}")
+        return
 
     elif query.data.startswith("unmuteme"):
         ident, userid = query.data.split("#")
         user_id = query.from_user.id
         settings = await get_settings(int(query.message.chat.id))
-        if userid == 0:
-            await query.answer("You are anonymous admin !", show_alert=True)
+        expected_uid = int(userid)
+        if expected_uid == 0:
+            await answer_callback_safe(query, "You are anonymous admin !", show_alert=True)
+            return
+        if user_id != expected_uid:
+            await answer_callback_safe(query, "Not For You My Dear", show_alert=True)
             return
         try:
             btn = await pub_is_subscribed(client, query, settings['fsub'])
             if btn:
-                await query.answer("Kindly Join Given Channel Then Click On Unmute Button", show_alert=True)
+                await answer_callback_safe(query, "Kindly Join Given Channel Then Click On Unmute Button", show_alert=True)
             else:
                 await client.unban_chat_member(query.message.chat.id, user_id)
-                await query.answer("Unmuted Successfully !", show_alert=True)
-                try:
-                    await query.message.delete()
-                except:
-                    return
+                await answer_callback_safe(query, "Unmuted Successfully !", show_alert=True)
+                await delete_message_safe(client, query.message.chat.id, query.message.id)
         except:
-            await query.answer("Not For Your My Dear", show_alert=True)
-   
+            await answer_callback_safe(query, "Not For You My Dear", show_alert=True)
+        return
+
     elif query.data.startswith("del"):
         ident, file_id = query.data.split("#")
         files_ = await get_file_details(file_id)
         if not files_:
-            return await query.answer('Nᴏ sᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛ.')
+            return await answer_callback_safe(query, 'Nᴏ sᴜᴄʜ ғɪʟᴇ ᴇxɪsᴛ.', show_alert=True)
         files = files_
         title = files['file_name']
         size = get_size(files['file_size'])
@@ -1454,17 +1786,24 @@ async def cb_handler(client: Client, query: CallbackQuery):
             f_caption = f_caption
         if f_caption is None:
             f_caption = f"{files['file_name']}"
-        await query.answer(url=f"https://telegram.me/{temp.U_NAME}?start=file_{file_id}")
-    
+        await answer_callback_safe(query, url=f"https://telegram.me/{temp.U_NAME}?start=file_{file_id}")
+        return
+
     elif query.data.startswith("checksub"):
         if AUTH_CHANNEL and not await is_subscribed(client, query):
-            await query.answer(f"Jᴏɪɴ ᴏᴜʀ Bᴀᴄᴋ-ᴜᴘ {'ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ᴄʜᴀɴɴᴇʟ'} ᴍᴀʜɴ! 😒", show_alert=True)
+            await answer_callback_safe(query, f"Jᴏɪɴ ᴏᴜʀ Bᴀᴄᴋ-ᴜᴘ {'ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ᴄʜᴀɴɴᴇʟ'} ᴍᴀʜɴ! 😒", show_alert=True)
             return
-        ident, kk, file_id = query.data.split("#")
-        await query.answer(url=f"https://t.me/{temp.U_NAME}?start={kk}_{file_id}")
-    
+        try:
+            ident, kk, file_id = query.data.split("#", 2)
+        except ValueError:
+            await answer_callback_safe(query, "Invalid or expired verification request.", show_alert=True)
+            return
+        await answer_callback_safe(query, url=f"https://t.me/{temp.U_NAME}?start={kk}_{file_id}")
+        return
+
     elif query.data == "pages":
-        await query.answer()
+        await answer_callback_safe(query)
+        return
     
     elif query.data.startswith("send_fsall"):
         temp_var, ident, key, offset = query.data.split("#")
@@ -1767,7 +2106,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('⤬ ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ ⤬', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
         ],[
             InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs', url=CHNL_LNK),
-            InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT}')
+            InlineKeyboardButton('sᴜᴘᴘʀᴛ ɢʀᴏᴜᴘ', url=f'https://t.me/{SUPPORT_CHAT.lstrip("@")}')
         ],[
             InlineKeyboardButton('ʜᴇʟᴘ', callback_data='help'),
             InlineKeyboardButton('ᴀʙᴏᴜᴛ', callback_data='about')
@@ -1776,106 +2115,60 @@ async def cb_handler(client: Client, query: CallbackQuery):
         ]]
         if CLONE_MODE == True:
             buttons.append([InlineKeyboardButton('ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ', callback_data='clone')])
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+        start_rich = build_start_rich_message(
+            query.from_user,
+            getattr(query.message.chat, "title", None) if getattr(query, "message", None) else None,
+            temp.U_NAME,
+            chnl_lnk=CHNL_LNK,
+            grp_lnk=GRP_LNK,
+            support_chat=SUPPORT_CHAT,
+            clone_mode=bool(CLONE_MODE == True),
         )
-        await query.message.edit_text(
-            text=script.START_TXT.format(query.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
+        await _render_cb_menu(
+            client,
+            query,
+            title="🎬 VLCBox",
+            legacy_text=script.START_TXT.format(query.from_user.mention, temp.U_NAME, temp.B_NAME),
+            button_rows=buttons,
+            rich_msg=start_rich,
+            answer_text=MSG_ALRT,
         )
-        await query.answer(MSG_ALRT)
+        return
 
-    elif query.data == "clone":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='start')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.CLONE_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-        
-    elif query.data == "filters":
-        buttons = [[
-            InlineKeyboardButton('Mᴀɴᴜᴀʟ FIʟᴛᴇʀ', callback_data='manuelfilter'),
-            InlineKeyboardButton('Aᴜᴛᴏ FIʟᴛᴇʀ', callback_data='autofilter')
-        ],[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'),
-            InlineKeyboardButton('Gʟᴏʙᴀʟ Fɪʟᴛᴇʀs', callback_data='global_filters')
-        ]]
-        
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        await query.message.edit_text(
-            text=script.ALL_FILTERS.format(query.from_user.mention),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-
-    elif query.data == "global_filters":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.GFILTER_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    
     elif query.data == "help":
         buttons = [[
              InlineKeyboardButton('⚙️ ᴀᴅᴍɪɴ ᴏɴʟʏ 🔧', callback_data='admin'),
-         ], [ 
-             InlineKeyboardButton('ʀᴇɴᴀᴍᴇ', callback_data='r_txt'),   
-             InlineKeyboardButton('sᴛʀᴇᴀᴍ/ᴅᴏᴡɴʟᴏᴀᴅ', callback_data='s_txt') 
-         ], [ 
-             InlineKeyboardButton('ꜰɪʟᴇ ꜱᴛᴏʀᴇ', callback_data='store_file'),   
-             InlineKeyboardButton('ᴛᴇʟᴇɢʀᴀᴘʜ', callback_data='tele') 
-         ], [ 
-             InlineKeyboardButton('ᴄᴏɴɴᴇᴄᴛɪᴏɴꜱ', callback_data='coct'), 
+         ], [
+             InlineKeyboardButton('ʀᴇɴᴀᴍᴇ', callback_data='r_txt'),
+             InlineKeyboardButton('sᴛʀᴇᴀᴍ/ᴅᴏᴡɴʟᴏᴀᴅ', callback_data='s_txt')
+         ], [
+             InlineKeyboardButton('ꜰɪʟᴇ ꜱᴛᴏʀᴇ', callback_data='store_file'),
+             InlineKeyboardButton('ᴛᴇʟᴇɢʀᴀᴘʜ', callback_data='tele')
+         ], [
+             InlineKeyboardButton('ᴄᴏɴɴᴇᴄᴛɪᴏɴꜱ', callback_data='coct'),
              InlineKeyboardButton('ꜰɪʟᴛᴇʀꜱ', callback_data='filters')
          ], [
-             InlineKeyboardButton('ʏᴛ-ᴅʟ', callback_data='ytdl'), 
+             InlineKeyboardButton('ʏᴛ-ᴅʟ', callback_data='ytdl'),
              InlineKeyboardButton('ꜱʜᴀʀᴇ ᴛᴇxᴛ', callback_data='share')
          ], [
              InlineKeyboardButton('ꜱᴏɴɢ', callback_data='song')
          ], [
              InlineKeyboardButton('ꜱᴛɪᴄᴋᴇʀ-ɪᴅ', callback_data='sticker'),
              InlineKeyboardButton('ᴊ-ꜱᴏɴ', callback_data='json')
-         ], [             
+         ], [
              InlineKeyboardButton('🏠 𝙷𝙾𝙼𝙴 🏠', callback_data='start')
         ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+        await _render_cb_menu(
+            client,
+            query,
+            title="🛠️ VLCBOX Help Menu",
+            legacy_text=script.HELP_TXT.format(query.from_user.mention),
+            button_rows=buttons,
+            rich_msg=build_help_rich_message(query.from_user, buttons),
+            answer_text=MSG_ALRT,
         )
-        await query.message.edit_text(
-            text=script.HELP_TXT.format(query.from_user.mention),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
+
     elif query.data == "about":
         buttons = [[
             InlineKeyboardButton('Sᴜᴘᴘᴏʀᴛ Gʀᴏᴜᴘ', url=GRP_LNK),
@@ -1884,184 +2177,36 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton('Hᴏᴍᴇ', callback_data='start'),
             InlineKeyboardButton('Cʟᴏsᴇ', callback_data='close_data')
         ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+        about_rich = build_about_rich_message(temp.U_NAME, temp.B_NAME, OWNER_LNK, buttons)
+        await _render_cb_menu(
+            client,
+            query,
+            title="⍟───[ ᴍʏ ᴅᴇᴛᴀɪʟꜱ ]───⍟",
+            legacy_text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
+            button_rows=buttons,
+            rich_msg=about_rich,
+            answer_text=MSG_ALRT,
         )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.ABOUT_TXT.format(temp.U_NAME, temp.B_NAME, OWNER_LNK),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "subscription":
-        buttons = [[
-            InlineKeyboardButton('⇚Back', callback_data='start')
-        ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        await query.message.edit_text(
-            text=script.SUBSCRIPTION_TXT.format(REFERAL_PREMEIUM_TIME, temp.U_NAME, query.from_user.id, REFERAL_COUNT),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "manuelfilter":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters'),
-            InlineKeyboardButton('Bᴜᴛᴛᴏɴs', callback_data='button')
-        ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        await query.message.edit_text(
-            text=script.MANUELFILTER_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "button":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='manuelfilter')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.BUTTON_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "autofilter":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='filters')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.AUTOFILTER_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "coct":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.CONNECTION_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "admin":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'),
-            InlineKeyboardButton('ᴇxᴛʀᴀ', callback_data='extra')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.ADMIN_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    
-    elif query.data == "store_file":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.FILE_STORE_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
 
-    elif query.data == "r_txt":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+    elif query.data in _SIMPLE_MENU_SPECS:
+        title, text_fn, buttons_fn = _SIMPLE_MENU_SPECS[query.data]
+        await _render_cb_menu(
+            client,
+            query,
+            title=title,
+            legacy_text=text_fn(query),
+            button_rows=buttons_fn(),
+            answer_text=MSG_ALRT,
         )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.RENAME_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
 
-    elif query.data == "s_txt":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.STREAM_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    
-    elif query.data == "extra":
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='admin')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text=script.EXTRAMOD_TXT.format(OWNER_LNK, CHNL_LNK),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "stats":
+    elif query.data in ("stats", "rfrsh"):
+        ans = "Fetching MongoDb DataBase" if query.data == "rfrsh" else MSG_ALRT
         buttons = [[
             InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'),
             InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')
         ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
         total_users = await db.total_users_count()
         totl_chats = await db.total_chat_count()
         filesp = col.count_documents({})
@@ -2075,41 +2220,22 @@ async def cb_handler(client: Client, query: CallbackQuery):
         stats3 = mydb.command('dbStats')
         used_dbSize3 = (stats3['dataSize']/(1024*1024))+(stats3['indexSize']/(1024*1024))
         free_dbSize3 = 512-used_dbSize3
-        await query.message.edit_text(
-            text=script.STATUS_TXT.format((int(filesp)+int(totalsec)), total_users, totl_chats, filesp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2), round(used_dbSize3, 2), round(free_dbSize3, 2)),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
+        status_text = script.STATUS_TXT.format(
+            (int(filesp)+int(totalsec)), total_users, totl_chats,
+            filesp, round(used_dbSize, 2), round(free_dbSize, 2),
+            totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2),
+            round(used_dbSize3, 2), round(free_dbSize3, 2),
         )
-    elif query.data == "rfrsh":
-        await query.answer("Fetching MongoDb DataBase")
-        buttons = [[
-            InlineKeyboardButton('⟸ Bᴀᴄᴋ', callback_data='help'),
-            InlineKeyboardButton('⟲ Rᴇғʀᴇsʜ', callback_data='rfrsh')
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+        await _render_cb_menu(
+            client,
+            query,
+            title="📊 Bot & Database Status",
+            legacy_text=status_text,
+            button_rows=buttons,
+            answer_text=ans,
         )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        total_users = await db.total_users_count()
-        totl_chats = await db.total_chat_count()
-        filesp = col.count_documents({})
-        totalsec = sec_col.count_documents({})
-        stats = vjdb.command('dbStats')
-        used_dbSize = (stats['dataSize']/(1024*1024))+(stats['indexSize']/(1024*1024))
-        free_dbSize = 512-used_dbSize
-        stats2 = sec_db.command('dbStats')
-        used_dbSize2 = (stats2['dataSize']/(1024*1024))+(stats2['indexSize']/(1024*1024))
-        free_dbSize2 = 512-used_dbSize2
-        stats3 = mydb.command('dbStats')
-        used_dbSize3 = (stats3['dataSize']/(1024*1024))+(stats3['indexSize']/(1024*1024))
-        free_dbSize3 = 512-used_dbSize3
-        await query.message.edit_text(
-            text=script.STATUS_TXT.format((int(filesp)+int(totalsec)), total_users, totl_chats, filesp, round(used_dbSize, 2), round(free_dbSize, 2), totalsec, round(used_dbSize2, 2), round(free_dbSize2, 2), round(used_dbSize3, 2), round(free_dbSize3, 2)),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
+
     elif query.data == "shortlink_info":
         btn = [[
             InlineKeyboardButton("👇Select Your Language 👇", callback_data="laninfo")
@@ -2128,275 +2254,39 @@ async def cb_handler(client: Client, query: CallbackQuery):
         ],[
             InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start")
         ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
+        await _render_cb_menu(
+            client,
+            query,
+            title="🌐 How To Open Shortlinks",
+            legacy_text=script.SHORTLINK_INFO,
+            button_rows=btn,
+            answer_text=MSG_ALRT,
         )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.SHORTLINK_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "tele":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.TELE_TXT),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
+
     elif query.data == "ytdl":
-        buttons = [[
-            InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='help')
-        ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text="● ◌ ◌"
+        buttons = [[InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='help')]]
+        await _render_cb_menu(
+            client,
+            query,
+            title="📥 YouTube Downloader",
+            legacy_text=script.YTDL_TXT,
+            button_rows=buttons,
+            answer_text=MSG_ALRT,
         )
-        await query.message.edit_text(
-            text="● ● ◌"
-        )
-        await query.message.edit_text(
-            text="● ● ●"
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        await query.message.edit_text(
-            text=script.YTDL_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "share":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.SHARE_TXT),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "song":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.SONG_TXT),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
+
     elif query.data == "json":
-        buttons = [[
-            InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='help')
-        ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            text="● ◌ ◌"
+        buttons = [[InlineKeyboardButton('⇍ ʙᴀᴄᴋ ⇏', callback_data='help')]]
+        await _render_cb_menu(
+            client,
+            query,
+            title="🧾 JSON Inspector",
+            legacy_text=script.JSON_TXT,
+            button_rows=buttons,
+            answer_text=MSG_ALRT,
         )
-        await query.message.edit_text(
-            text="● ● ◌"
-        )
-        await query.message.edit_text(
-            text="● ● ●"
-        )
-        reply_markup = InlineKeyboardMarkup(buttons)
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        await query.message.edit_text(
-            text=script.JSON_TXT,
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "sticker":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.STICKER_TXT),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "tamil_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.TAMIL_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "english_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.ENGLISH_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "hindi_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.HINDI_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "telugu_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.TELUGU_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "malayalam_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.MALAYALAM_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "urdu_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.URDU_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "bangladesh_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.BANGLADESH_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "kannada_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.KANNADA_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
-    elif query.data == "gujarati_info":
-        btn = [[
-            InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"),
-            InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")
-        ]]
-        await client.edit_message_media(
-            query.message.chat.id, 
-            query.message.id, 
-            InputMediaPhoto(random.choice(PICS))
-        )
-        reply_markup = InlineKeyboardMarkup(btn)
-        await query.message.edit_text(
-            text=(script.GUJARATI_INFO),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        return
     elif query.data.startswith("setgs"):
         ident, set_type, status, grp_id = query.data.split("#")
         grpid = await active_connection(str(query.from_user.id))
@@ -2472,7 +2362,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             ]
             reply_markup = InlineKeyboardMarkup(buttons)
             await query.message.edit_reply_markup(reply_markup)
-    await query.answer(MSG_ALRT)
+    await answer_callback_safe(query, MSG_ALRT)
 
 async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
@@ -2516,7 +2406,8 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
     req = message.from_user.id if message.from_user else 0
     FRESH[key] = search
     temp.GETALL[key] = files
-    temp.SHORT[message.from_user.id] = message.chat.id
+    temp.SHORT[req] = message.chat.id
+    _record_search_owner(key, message.chat.id, None, req, context={"search": search, "req": req, "chat_title": getattr(message.chat, "title", None)})
     if settings["button"]:
         btn = [
             [
@@ -2601,61 +2492,100 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
             for file in files:
                 cap += f"<b>📁 <a href='https://telegram.me/{temp.U_NAME}?start=files_{chat_id_str}_{file['file_id']}'>[{get_size(file['file_size'])}] {' '.join(filter(lambda x: not x.startswith('[') and not x.startswith('@') and not x.startswith('www.'), file['file_name'].split()))}\n\n</a></b>"
 
+    search_ctx = {
+        "search": search,
+        "req": req,
+        "imdb": imdb,
+        "total": int(total_results),
+        "chat_title": getattr(message.chat, "title", None),
+    }
+    _record_search_owner(key, message.chat.id, None, req, context=search_ctx)
+
+    async def _run_auto_delete(target_chat_id: int, target_msg_id: int) -> None:
+        try:
+            should_delete = settings['auto_delete']
+        except KeyError:
+            await save_group_settings(target_chat_id, 'auto_delete', True)
+            should_delete = True
+        if should_delete:
+            await asyncio.sleep(300)
+            await delete_message_safe(client, target_chat_id, target_msg_id)
+            await delete_message_safe(client, target_chat_id, message.id)
+
+    if is_rich_messages_enabled():
+        try:
+            has_poster = bool(imdb and imdb.get('poster'))
+            rich_results = build_search_results_rich_message(
+                search=search,
+                from_user=message.from_user,
+                chat_title=getattr(message.chat, "title", None),
+                total_results=int(total_results),
+                files=files,
+                button_rows=btn,
+                button_mode=bool(settings["button"]),
+                bot_username=temp.U_NAME,
+                chat_id_str=chat_id_str,
+                size_fn=get_size,
+                imdb=imdb,
+                include_poster=has_poster,
+            )
+            sent_rich = await send_rich_message(
+                client,
+                message.chat.id,
+                rich_results,
+                reply_to_message_id=message.id,
+            )
+            if not sent_rich and has_poster:
+                rich_results_no_poster = build_search_results_rich_message(
+                    search=search,
+                    from_user=message.from_user,
+                    chat_title=getattr(message.chat, "title", None),
+                    total_results=int(total_results),
+                    files=files,
+                    button_rows=btn,
+                    button_mode=bool(settings["button"]),
+                    bot_username=temp.U_NAME,
+                    chat_id_str=chat_id_str,
+                    size_fn=get_size,
+                    imdb=imdb,
+                    include_poster=False,
+                )
+                sent_rich = await send_rich_message(
+                    client,
+                    message.chat.id,
+                    rich_results_no_poster,
+                    reply_to_message_id=message.id,
+                )
+            if sent_rich:
+                _record_search_owner(key, message.chat.id, sent_rich["message_id"], req, context=search_ctx)
+                await delete_message_safe(client, message.chat.id, reply_msg.id)
+                await _run_auto_delete(message.chat.id, sent_rich["message_id"])
+                return
+        except Exception as exc:
+            logger.warning("Rich search send fallback (%s)", type(exc).__name__)
+
     if imdb and imdb.get('poster'):
         try:
             hehe = await message.reply_photo(photo=imdb.get('poster'), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
-            await reply_msg.delete()
-            try:
-                if settings['auto_delete']:
-                    await asyncio.sleep(300)
-                    await hehe.delete()
-                    await message.delete()
-            except KeyError:
-                await save_group_settings(message.chat.id, 'auto_delete', True)
-                await asyncio.sleep(300)
-                await hehe.delete()
-                await message.delete()
+            _record_search_owner(key, message.chat.id, hehe.id, req, context=search_ctx)
+            await delete_message_safe(client, message.chat.id, reply_msg.id)
+            await _run_auto_delete(message.chat.id, hehe.id)
         except (MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty):
             pic = imdb.get('poster')
-            poster = pic.replace('.jpg', "._V1_UX360.jpg") 
+            poster = pic.replace('.jpg', "._V1_UX360.jpg")
             hmm = await message.reply_photo(photo=poster, caption=cap, reply_markup=InlineKeyboardMarkup(btn))
-            await reply_msg.delete()
-            try:
-               if settings['auto_delete']:
-                    await asyncio.sleep(300)
-                    await hmm.delete()
-                    await message.delete()
-            except KeyError:
-                await save_group_settings(message.chat.id, 'auto_delete', True)
-                await asyncio.sleep(300)
-                await hmm.delete()
-                await message.delete()
+            _record_search_owner(key, message.chat.id, hmm.id, req, context=search_ctx)
+            await delete_message_safe(client, message.chat.id, reply_msg.id)
+            await _run_auto_delete(message.chat.id, hmm.id)
         except Exception as e:
-            logger.exception(e) 
+            logger.exception(e)
             fek = await reply_msg.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn))
-            try:
-                if settings['auto_delete']:
-                    await asyncio.sleep(300)
-                    await fek.delete()
-                    await message.delete()
-            except KeyError:
-                await save_group_settings(message.chat.id, 'auto_delete', True)
-                await asyncio.sleep(300)
-                await fek.delete()
-                await message.delete()
+            _record_search_owner(key, message.chat.id, fek.id, req, context=search_ctx)
+            await _run_auto_delete(message.chat.id, fek.id)
     else:
         fuk = await reply_msg.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
-        
-        try:
-            if settings['auto_delete']:
-                await asyncio.sleep(300)
-                await fuk.delete()
-                await message.delete()
-        except KeyError:
-            await save_group_settings(message.chat.id, 'auto_delete', True)
-            await asyncio.sleep(300)
-            await fuk.delete()
-            await message.delete()
+        _record_search_owner(key, message.chat.id, fuk.id, req, context=search_ctx)
+        await _run_auto_delete(message.chat.id, fuk.id)
 
 async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
     mv_id = msg.id

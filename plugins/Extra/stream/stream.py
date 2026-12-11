@@ -9,6 +9,8 @@ from info import STREAM_MODE, URL, LOG_CHANNEL
 from urllib.parse import quote_plus
 from VLCBox.util.file_properties import get_name, get_hash, get_media_file_size
 from VLCBox.util.human_readable import humanbytes
+from VLCBox.util.rich_message import bold, code, send_rich_message
+from VLCBox.util.rich_templates import build_link_delivery_rich_message
 import humanize
 import random
 
@@ -46,12 +48,30 @@ async def stream_start(client, message):
                 ]]
             )
         )
-        rm=InlineKeyboardMarkup(
-            [[
-                InlineKeyboardButton("sᴛʀᴇᴀᴍ 🖥", url=stream),
-                InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ 📥', url=download)
-            ]] 
+        btn_rows = [[
+            InlineKeyboardButton("sᴛʀᴇᴀᴍ 🖥", url=stream),
+            InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ 📥', url=download)
+        ]]
+        rm = InlineKeyboardMarkup(btn_rows)
+        file_title = get_name(log_msg)
+        file_size_str = humanbytes(get_media_file_size(msg))
+        rich_msg = build_link_delivery_rich_message(
+            "🎬 Your Link Generated!",
+            [
+                "📂 ", bold("Fɪʟᴇ ɴᴀᴍᴇ : "), code(str(file_title)), "\n\n",
+                "📦 ", bold("Fɪʟᴇ ꜱɪᴢᴇ : "), str(file_size_str), "\n\n",
+                "🚸 ", bold("Nᴏᴛᴇ : "), "ʟɪɴᴋ ᴡᴏɴ'ᴛ ᴇxᴘɪʀᴇ ᴛɪʟʟ ɪ ᴅᴇʟᴇᴛᴇ",
+            ],
+            btn_rows,
         )
+        if await send_rich_message(
+            client,
+            message.chat.id,
+            rich_msg,
+            reply_to_message_id=message.id,
+        ):
+            return
+
         msg_text = """<i><u>𝗬𝗼𝘂𝗿 𝗟𝗶𝗻𝗸 𝗚𝗲𝗻𝗲𝗿𝗮𝘁𝗲𝗱 !</u></i>\n\n<b>📂 Fɪʟᴇ ɴᴀᴍᴇ :</b> <i>{}</i>\n\n<b>📦 Fɪʟᴇ ꜱɪᴢᴇ :</b> <i>{}</i>\n\n<b>📥 Dᴏᴡɴʟᴏᴀᴅ :</b> <i>{}</i>\n\n<b> 🖥ᴡᴀᴛᴄʜ  :</b> <i>{}</i>\n\n<b>🚸 Nᴏᴛᴇ : ʟɪɴᴋ ᴡᴏɴ'ᴛ ᴇxᴘɪʀᴇ ᴛɪʟʟ ɪ ᴅᴇʟᴇᴛᴇ</b>"""
 
-        await message.reply_text(text=msg_text.format(get_name(log_msg), humanbytes(get_media_file_size(msg)), download, stream), quote=True, disable_web_page_preview=True, reply_markup=rm)
+        await message.reply_text(text=msg_text.format(file_title, file_size_str, download, stream), quote=True, disable_web_page_preview=True, reply_markup=rm)

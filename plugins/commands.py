@@ -4,7 +4,6 @@ from VLCBox.util.base_clients import MainBot
 # Ask Doubt on telegram @rickakhtar
 
 import os, string, logging, random, asyncio, time, datetime, re, sys, json, base64, traceback, importlib
-import aiohttp
 from Script import script
 from pyrogram import Client, filters, enums
 from pyrogram.errors import ChatAdminRequired, FloodWait
@@ -12,11 +11,23 @@ from pyrogram.types import *
 from database.ia_filterdb import col, sec_col, get_file_details, unpack_new_file_id, get_bad_files
 from database.users_chats_db import db, delete_all_referal_users, get_referal_users_count, get_referal_all_users, referal_add_user
 from database.join_reqs import JoinReqs
-from info import BOT_TOKEN, CLONE_MODE, OWNER_LNK, REACTIONS, CHANNELS, REQUEST_TO_JOIN_MODE, TRY_AGAIN_BTN, ADMINS, SHORTLINK_MODE, PREMIUM_AND_REFERAL_MODE, STREAM_MODE, AUTH_CHANNEL, REFERAL_PREMEIUM_TIME, REFERAL_COUNT, PAYMENT_TEXT, PAYMENT_QR, LOG_CHANNEL, PICS, BATCH_FILE_CAPTION, CUSTOM_FILE_CAPTION, PROTECT_CONTENT, CHNL_LNK, GRP_LNK, REQST_CHANNEL, SUPPORT_CHAT, MAX_B_TN, VERIFY, SHORTLINK_API, SHORTLINK_URL, TUTORIAL, VERIFY_TUTORIAL, IS_TUTORIAL, URL, PREMIUM_LOGS
+from info import CLONE_MODE, OWNER_LNK, REACTIONS, CHANNELS, REQUEST_TO_JOIN_MODE, TRY_AGAIN_BTN, ADMINS, SHORTLINK_MODE, PREMIUM_AND_REFERAL_MODE, STREAM_MODE, AUTH_CHANNEL, REFERAL_PREMEIUM_TIME, REFERAL_COUNT, PAYMENT_TEXT, PAYMENT_QR, LOG_CHANNEL, PICS, BATCH_FILE_CAPTION, CUSTOM_FILE_CAPTION, PROTECT_CONTENT, CHNL_LNK, GRP_LNK, REQST_CHANNEL, SUPPORT_CHAT, MAX_B_TN, VERIFY, SHORTLINK_API, SHORTLINK_URL, TUTORIAL, VERIFY_TUTORIAL, IS_TUTORIAL, URL, PREMIUM_LOGS
 from utils import get_settings, pub_is_subscribed, get_size, is_subscribed, save_group_settings, temp, verify_user, check_token, check_verification, get_token, get_shortlink, get_tutorial, get_seconds, VERIFIED
 from database.connections_mdb import active_connection
 from urllib.parse import quote_plus
 from VLCBox.util.file_properties import get_name, get_hash, get_media_file_size
+from VLCBox.util.rich_message import (
+    bold,
+    edit_rich_message,
+    delete_message_safe,
+    send_rich_message,
+    user_mention,
+)
+from VLCBox.util.rich_templates import (
+    build_force_sub_rich_message,
+    build_link_delivery_rich_message,
+    build_start_rich_message,
+)
 logger = logging.getLogger(__name__)
 
 BATCH_FILES = {}
@@ -41,152 +52,6 @@ def _build_start_fallback_markup(bot_username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(buttons)
 
 
-def _build_start_rich_message(message, bot_username: str) -> dict:
-    """
-    Build a Telegram Bot API 10.3 InputRichMessage payload for /start
-    with an organized two-column InputRichBlockButtons layout.
-    """
-    if message.from_user:
-        display_name = message.from_user.first_name or message.from_user.username or "there"
-        mention_node = {
-            "type": "url",
-            "text": display_name,
-            "url": f"tg://user?id={message.from_user.id}",
-        }
-    else:
-        mention_node = message.chat.title or "there"
-
-    support_url = f"https://t.me/{SUPPORT_CHAT.lstrip('@')}"
-    blocks = [
-        {
-            "type": "paragraph",
-            "text": [
-                {"type": "bold", "text": "ʜᴇʏ "},
-                {"type": "bold", "text": mention_node},
-                {"type": "bold", "text": " 👋\nᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴠʟᴄʙᴏx! 🎬"},
-            ],
-        },
-        {
-            "type": "paragraph",
-            "text": "ʏᴏᴜʀ ᴘᴇʀsᴏɴᴀʟ ᴍᴏᴠɪᴇ & sᴇʀɪᴇs ғɪɴᴅᴇʀ.",
-        },
-        {"type": "divider"},
-        {
-            "type": "paragraph",
-            "text": [
-                {"type": "bold", "text": "🔎 ᴡʜᴀᴛ ᴄᴀɴ ɪ ᴅᴏ?"},
-                "\n➜ ғɪɴᴅ ᴍᴏᴠɪᴇs & ᴡᴇʙ sᴇʀɪᴇs"
-                "\n➜ sᴇᴀʀᴄʜ ʏᴏᴜʀ ғᴀᴠᴏᴜʀɪᴛᴇ ᴄᴏɴᴛᴇɴᴛ"
-                "\n➜ ɢᴇᴛ ɪɴsᴛᴀɴᴛ ғɪʟᴇ ʀᴇsᴜʟᴛs"
-                "\n➜ sᴛʀᴇᴀᴍ ᴏʀ ᴅᴏᴡɴʟᴏᴀᴅ ᴡʜᴇʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ",
-            ],
-        },
-        {
-            "type": "paragraph",
-            "text": {
-                "type": "bold",
-                "text": "✨ sᴇɴᴅ ᴍᴇ ᴀ ᴍᴏᴠɪᴇ ᴏʀ sᴇʀɪᴇs ɴᴀᴍᴇ ᴛᴏ ɢᴇᴛ sᴛᴀʀᴛᴇᴅ!",
-            },
-        },
-        {
-            "type": "paragraph",
-            "text": [
-                "👨‍💻 ᴍᴀɪɴᴛᴀɪɴᴇᴅ ʙʏ: ",
-                {
-                    "type": "url",
-                    "text": "ʀɪᴄᴋᴀᴋʜᴛᴀʀ",
-                    "url": "https://t.me/rickakhtar/",
-                },
-            ],
-        },
-        {"type": "divider"},
-        {
-            "type": "buttons",
-            "align": "center",
-            "buttons": [
-                {
-                    "text": "ADD ME TO YOUR GROUP",
-                    "style": "primary",
-                    "url": f"https://t.me/{bot_username}?startgroup=true",
-                },
-                {
-                    "text": "MOVIE GROUP",
-                    "url": GRP_LNK,
-                },
-            ],
-        },
-        {
-            "type": "buttons",
-            "align": "center",
-            "buttons": [
-                {
-                    "text": "UPDATES",
-                    "url": CHNL_LNK,
-                },
-                {
-                    "text": "SUPPORT GROUP",
-                    "url": support_url,
-                },
-            ],
-        },
-        {
-            "type": "buttons",
-            "align": "center",
-            "buttons": [
-                {
-                    "text": "HELP",
-                    "callback_data": "help",
-                },
-                {
-                    "text": "ABOUT",
-                    "callback_data": "about",
-                },
-            ],
-        },
-    ]
-
-    if CLONE_MODE == True:
-        blocks.append({
-            "type": "buttons",
-            "align": "center",
-            "buttons": [
-                {
-                    "text": "ᴄʀᴇᴀᴛᴇ ᴏᴡɴ ᴄʟᴏɴᴇ ʙᴏᴛ",
-                    "callback_data": "clone",
-                }
-            ],
-        })
-
-    return {"blocks": blocks}
-
-
-async def _send_start_rich_message(client, message, bot_username: str) -> bool:
-    """Send the /start Rich Message via Telegram Bot API 10.3 sendRichMessage."""
-    token = getattr(client, "bot_token", None) or BOT_TOKEN
-    if not token:
-        return False
-
-    payload = {
-        "chat_id": message.chat.id,
-        "rich_message": _build_start_rich_message(message, bot_username),
-    }
-    api_url = f"https://api.telegram.org/bot{token}/sendRichMessage"
-
-    try:
-        timeout = aiohttp.ClientTimeout(total=10)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(api_url, json=payload) as resp:
-                body = await resp.json(content_type=None)
-                if resp.status == 200 and isinstance(body, dict) and body.get("ok") is True:
-                    return True
-                desc = body.get("description") if isinstance(body, dict) else resp.status
-                logger.warning("sendRichMessage failed (%s); falling back to standard /start", desc)
-                return False
-    except Exception as exc:
-        logger.warning("sendRichMessage error (%s); falling back to standard /start", type(exc).__name__)
-        return False
-
-
 async def _send_start_welcome(client, message, is_group: bool = False) -> None:
     """Send /start via Rich Message and fall back to the legacy message only on failure."""
     bot_username = temp.U_NAME
@@ -194,7 +59,16 @@ async def _send_start_welcome(client, message, is_group: bool = False) -> None:
         me = await client.get_me()
         bot_username = me.username
 
-    if await _send_start_rich_message(client, message, bot_username):
+    rich_payload = build_start_rich_message(
+        message.from_user,
+        getattr(message.chat, "title", None),
+        bot_username,
+        chnl_lnk=CHNL_LNK,
+        grp_lnk=GRP_LNK,
+        support_chat=SUPPORT_CHAT,
+        clone_mode=bool(CLONE_MODE == True),
+    )
+    if await send_rich_message(client, message.chat.id, rich_payload):
         return
 
     reply_markup = _build_start_fallback_markup(bot_username)
@@ -215,9 +89,68 @@ async def _send_start_welcome(client, message, is_group: bool = False) -> None:
     await m.delete()
     await message.reply_photo(
         photo=random.choice(PICS),
-        caption=script.START_TXT.format(message.from_user.mention, bot_username, temp.B_NAME),
-        reply_markup=reply_markup,
-        parse_mode=enums.ParseMode.HTML,
+    )
+
+
+async def _send_shortlink_delivery(client, user_id: int, chat_id: int, short_url: str, settings: dict, delete_delay: int) -> None:
+    """Deliver a shortlink prompt as a Rich Message with legacy fallback and auto-delete update."""
+    btn = [[InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ', url=short_url)]]
+    if settings.get('tutorial'):
+        btn.append([InlineKeyboardButton('ʜᴏᴡ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ', url=await get_tutorial(chat_id))])
+
+    body_lines = [
+        bold("✅ ʏᴏᴜʀ ғɪʟᴇ ɪs ʀᴇᴀᴅʏ!"),
+        "\nᴄʟɪᴄᴋ ᴏɴ ", bold("ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ"), " ᴛᴏ ᴏᴘᴇɴ ᴛʜᴇ ʟɪɴᴋ ᴀɴᴅ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇ.",
+    ]
+    legacy_text = "<b>✅ ʏᴏᴜʀ ғɪʟᴇ ʀᴇᴀᴅʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ ʙᴜᴛᴛᴏɴ ᴛʜᴇɴ ᴏᴘᴇɴ ʟɪɴᴋ ᴛᴏ ɢᴇᴛ ғɪʟᴇ\n\n</b>"
+    if PREMIUM_AND_REFERAL_MODE == True:
+        body_lines.append("\n\n💎 ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ʟɪɴᴋs ᴏʀ ᴀᴅs? ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ.")
+        legacy_text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴏᴘᴇɴɪɴɢ ʟɪɴᴋ ᴀɴᴅ ᴡᴀᴛᴄʜɪɴɢ ᴀᴅs ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
+
+    rich_msg = build_link_delivery_rich_message("📥 File Link Ready", body_lines, btn)
+    sent_rich = await send_rich_message(client, user_id, rich_msg)
+    if sent_rich:
+        await asyncio.sleep(delete_delay)
+        deleted_rich = build_link_delivery_rich_message("✅ Message Deleted", ["✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ"], [])
+        await edit_rich_message(client, user_id, sent_rich["message_id"], deleted_rich)
+        return
+
+    k = await client.send_message(chat_id=user_id, text=legacy_text, reply_markup=InlineKeyboardMarkup(btn))
+    await asyncio.sleep(delete_delay)
+    await k.edit("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ</b>")
+
+
+async def _send_verify_prompt(client, message) -> None:
+    """Deliver daily verification prompt via Rich Message with protected fallback."""
+    user_id = message.from_user.id
+    verify_url = await get_token(client, user_id, f"https://telegram.me/{temp.U_NAME}?start=")
+    btn = [[InlineKeyboardButton("ᴠᴇʀɪғʏ", url=verify_url)]]
+    if VERIFY_TUTORIAL:
+        btn.append([InlineKeyboardButton("ʜᴏᴡ ᴛᴏ ᴠᴇʀɪғʏ", url=VERIFY_TUTORIAL)])
+
+    body_lines = [
+        "ʜᴇʏ ", bold(user_mention(message.from_user)), " 👋,\n\n",
+        "ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴅᴀʏ. ᴘʟᴇᴀꜱᴇ ᴄʟɪᴄᴋ ᴏɴ ", bold("ᴠᴇʀɪғʏ"), " & ɢᴇᴛ ᴜɴʟɪᴍɪᴛᴇᴅ ᴀᴄᴄᴇꜱꜱ ғᴏʀ 6 ʜᴏᴜʀꜱ.",
+    ]
+    legacy_text = "<b>ʜᴇʏ {} 👋,\n\nʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴅᴀʏ, ᴘʟᴇᴀꜱᴇ ᴄʟɪᴄᴋ ᴏɴ ᴠᴇʀɪғʏ & ɢᴇᴛ ᴜɴʟɪᴍɪᴛᴇᴅ ᴀᴄᴄᴇꜱꜱ ғᴏʀ 6 ʜᴏᴜʀꜱ</b>"
+    if PREMIUM_AND_REFERAL_MODE == True:
+        body_lines.append("\n\n💎 ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ? ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ.")
+        legacy_text += "<b>\n\nɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴꜱ ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
+
+    rich_msg = build_link_delivery_rich_message("🔐 Verification Required", body_lines, btn)
+    if await send_rich_message(
+        client,
+        message.from_user.id,
+        rich_msg,
+        reply_to_message_id=message.id,
+        protect_content=True,
+    ):
+        return
+
+    await message.reply_text(
+        text=legacy_text.format(message.from_user.mention),
+        protect_content=True,
+        reply_markup=InlineKeyboardMarkup(btn),
     )
 
 
@@ -278,6 +211,7 @@ async def start(client, message):
                     except (IndexError, ValueError):
                         btn.append([InlineKeyboardButton("↻ ᴛʀʏ ᴀɢᴀɪɴ", url=f"https://t.me/{temp.U_NAME}?start={message.command[1]}")])
             
+            show_try_again = not (REQUEST_TO_JOIN_MODE == True and TRY_AGAIN_BTN != True)
             if REQUEST_TO_JOIN_MODE == True:
                 if TRY_AGAIN_BTN == True:
                     text = f"**🕵️ {'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟ'} ғɪʀsᴛ ᴊᴏɪɴ {'ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ᴄʜᴀɴɴᴇʟ'} ᴛʜᴇɴ ᴛʀʏ ᴀɢᴀɪɴ**"
@@ -286,7 +220,15 @@ async def start(client, message):
                     text = f"**🕵️ {'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟ'} ғɪʀsᴛ ᴊᴏɪɴ {'ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ᴄʜᴀɴɴᴇʟ'}**"
             else:
                 text = f"**🕵️ {'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ʏᴏᴜ ᴅᴏ ɴᴏᴛ ᴊᴏɪɴ ᴍʏ ʙᴀᴄᴋᴜᴘ ᴄʜᴀɴɴᴇʟ'} ғɪʀsᴛ ᴊᴏɪɴ {'ᴄʜᴀɴɴᴇʟs' if len(AUTH_CHANNEL) > 1 else 'ᴄʜᴀɴɴᴇʟ'} ᴛʜᴇɴ ᴛʀʏ ᴀɢᴀɪɴ**"
-            
+
+            rich_fsub = build_force_sub_rich_message(
+                len(AUTH_CHANNEL),
+                btn,
+                show_try_again=show_try_again,
+            )
+            if await send_rich_message(client, message.from_user.id, rich_fsub):
+                return
+
             await client.send_message(
                 chat_id=message.from_user.id,
                 text=text,
@@ -502,17 +444,7 @@ async def start(client, message):
         settings = await get_settings(chat_id)
         pre = 'allfilesp' if settings['file_secure'] else 'allfiles'
         g = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start={pre}_{chat_id_str if 'chat_id_str' in locals() else raw_chat_id if 'raw_chat_id' in locals() else str(chat_id).replace('-','00')}_{key}")
-        btn = [[
-            InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ', url=g)
-        ]]
-        if settings['tutorial']:
-            btn.append([InlineKeyboardButton('ʜᴏᴡ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ', url=await get_tutorial(chat_id))])
-        text = "<b>✅ ʏᴏᴜʀ ғɪʟᴇ ʀᴇᴀᴅʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ ʙᴜᴛᴛᴏɴ ᴛʜᴇɴ ᴏᴘᴇɴ ʟɪɴᴋ ᴛᴏ ɢᴇᴛ ғɪʟᴇ\n\n</b>"
-        if PREMIUM_AND_REFERAL_MODE == True:
-            text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴏᴘᴇɴɪɴɢ ʟɪɴᴋ ᴀɴᴅ ᴡᴀᴛᴄʜɪɴɢ ᴀᴅs ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-        k = await client.send_message(chat_id=message.from_user.id, text=text, reply_markup=InlineKeyboardMarkup(btn))
-        await asyncio.sleep(300)
-        await k.edit("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ</b>")
+        await _send_shortlink_delivery(client, message.from_user.id, chat_id, g, settings, 300)
         return
         
     
@@ -538,17 +470,7 @@ async def start(client, message):
         settings = await get_settings(chat_id)
         pre = 'filep' if settings['file_secure'] else 'file'
         g = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start={pre}_{file_id}")
-        btn = [[
-            InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ', url=g)
-        ]]
-        if settings['tutorial']:
-            btn.append([InlineKeyboardButton('ʜᴏᴡ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ', url=await get_tutorial(chat_id))])
-        text = "<b>✅ ʏᴏᴜʀ ғɪʟᴇ ʀᴇᴀᴅʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ ʙᴜᴛᴛᴏɴ ᴛʜᴇɴ ᴏᴘᴇɴ ʟɪɴᴋ ᴛᴏ ɢᴇᴛ ғɪʟᴇ\n\n</b>"
-        if PREMIUM_AND_REFERAL_MODE == True:
-            text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴏᴘᴇɴɪɴɢ ʟɪɴᴋ ᴀɴᴅ ᴡᴀᴛᴄʜɪɴɢ ᴀᴅs ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-        k = await client.send_message(chat_id=user, text=text, reply_markup=InlineKeyboardMarkup(btn))
-        await asyncio.sleep(1200)
-        await k.edit("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ</b>")
+        await _send_shortlink_delivery(client, user, chat_id, g, settings, 1200)
         return
         
     elif data.startswith("all"):
@@ -560,19 +482,7 @@ async def start(client, message):
         is_premium = await db.has_premium_access(user_id)
         if not is_premium:
             if VERIFY and not await check_verification(client, user_id):
-                btn = [[
-                    InlineKeyboardButton("ᴠᴇʀɪғʏ", url=await get_token(client, user_id, f"https://telegram.me/{temp.U_NAME}?start="))
-                ]]
-                if VERIFY_TUTORIAL:
-                    btn.append([InlineKeyboardButton("ʜᴏᴡ ᴛᴏ ᴠᴇʀɪғʏ", url=VERIFY_TUTORIAL)])
-                text = "<b>ʜᴇʏ {} 👋,\n\nʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴅᴀʏ, ᴘʟᴇᴀꜱᴇ ᴄʟɪᴄᴋ ᴏɴ ᴠᴇʀɪғʏ & ɢᴇᴛ ᴜɴʟɪᴍɪᴛᴇᴅ ᴀᴄᴄᴇꜱꜱ ғᴏʀ 6 ʜᴏᴜʀꜱ</b>"
-                if PREMIUM_AND_REFERAL_MODE == True:
-                    text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴꜱ ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-                await message.reply_text(
-                    text=text.format(message.from_user.mention),
-                    protect_content=True,
-                    reply_markup=InlineKeyboardMarkup(btn)
-                )
+                await _send_verify_prompt(client, message)
                 return
 
         filesarr = []
@@ -623,17 +533,7 @@ async def start(client, message):
             pre = 'filep' if settings['file_secure'] else 'file'
             if settings['is_shortlink'] and not await db.has_premium_access(user) and not VERIFY:
                 g = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start={pre}_{file_id}")
-                btn = [[
-                    InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ', url=g)
-                ]]
-                if settings['tutorial']:
-                    btn.append([InlineKeyboardButton('ʜᴏᴡ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ', url=await get_tutorial(chat_id))])
-                text = "<b>✅ ʏᴏᴜʀ ғɪʟᴇ ʀᴇᴀᴅʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ ʙᴜᴛᴛᴏɴ ᴛʜᴇɴ ᴏᴘᴇɴ ʟɪɴᴋ ᴛᴏ ɢᴇᴛ ғɪʟᴇ\n\n</b>"
-                if PREMIUM_AND_REFERAL_MODE == True:
-                    text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴏᴘᴇɴɪɴɢ ʟɪɴᴋ ᴀɴᴅ ᴡᴀᴛᴄʜɪɴɢ ᴀᴅs ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-                k = await client.send_message(chat_id=message.from_user.id, text=text, reply_markup=InlineKeyboardMarkup(btn))
-                await asyncio.sleep(1200)
-                await k.edit("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ</b>")
+                await _send_shortlink_delivery(client, message.from_user.id, chat_id, g, settings, 1200)
                 return
         else:
             # Old format: fall back to temp.SHORT
@@ -654,17 +554,7 @@ async def start(client, message):
                 pre = 'filep' if settings['file_secure'] else 'file'
                 if settings['is_shortlink'] and not await db.has_premium_access(user) and not VERIFY:
                     g = await get_shortlink(chat_id, f"https://telegram.me/{temp.U_NAME}?start={pre}_{file_id}")
-                    btn = [[
-                        InlineKeyboardButton('ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ', url=g)
-                    ]]
-                    if settings['tutorial']:
-                        btn.append([InlineKeyboardButton('ʜᴏᴡ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ', url=await get_tutorial(chat_id))])
-                    text = "<b>✅ ʏᴏᴜʀ ғɪʟᴇ ʀᴇᴀᴅʏ ᴄʟɪᴄᴋ ᴏɴ ᴅᴏᴡɴʟᴏᴀᴅ ɴᴏᴡ ʙᴜᴛᴛᴏɴ ᴛʜᴇɴ ᴏᴘᴇɴ ʟɪɴᴋ ᴛᴏ ɢᴇᴛ ғɪʟᴇ\n\n</b>"
-                    if PREMIUM_AND_REFERAL_MODE == True:
-                        text += "<b>ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴏᴘᴇɴɪɴɢ ʟɪɴᴋ ᴀɴᴅ ᴡᴀᴛᴄʜɪɴɢ ᴀᴅs ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-                    k = await client.send_message(chat_id=message.from_user.id, text=text, reply_markup=InlineKeyboardMarkup(btn))
-                    await asyncio.sleep(1200)
-                    await k.edit("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ</b>")
+                    await _send_shortlink_delivery(client, message.from_user.id, chat_id, g, settings, 1200)
                     return
     # Default prefix in case of fallback
     if not pre:
@@ -718,19 +608,7 @@ async def start(client, message):
 
     if not is_premium:
         if VERIFY and not await check_verification(client, user_id):
-            btn = [[
-                InlineKeyboardButton("ᴠᴇʀɪғʏ", url=await get_token(client, user_id, f"https://telegram.me/{temp.U_NAME}?start="))
-            ]]
-            if VERIFY_TUTORIAL:
-                btn.append([InlineKeyboardButton("ʜᴏᴡ ᴛᴏ ᴠᴇʀɪғʏ", url=VERIFY_TUTORIAL)])
-            text = "<b>ʜᴇʏ {} 👋,\n\nʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴅᴀʏ, ᴘʟᴇᴀꜱᴇ ᴄʟɪᴄᴋ ᴏɴ ᴠᴇʀɪғʏ & ɢᴇᴛ ᴜɴʟɪᴍɪᴛᴇᴅ ᴀᴄᴄᴇꜱꜱ ғᴏʀ 6 ʜᴏᴜʀꜱ</b>"
-            if PREMIUM_AND_REFERAL_MODE:
-                text += "<b>\n\nɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇꜱ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴꜱ ᴛʜᴇɴ ʙᴜʏ ʙᴏᴛ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ ☺️\n\n💶 ꜱᴇɴᴅ /plan ᴛᴏ ʙᴜʏ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ</b>"
-            await message.reply_text(
-                text=text.format(message.from_user.mention),
-                protect_content=True,
-                reply_markup=InlineKeyboardMarkup(btn)
-            )
+            await _send_verify_prompt(client, message)
             return
 
     # User is allowed to get the file
@@ -752,11 +630,34 @@ async def start(client, message):
         )
         
         btn = [[InlineKeyboardButton("✅ ɢᴇᴛ ғɪʟᴇ ᴀɢᴀɪɴ ✅", callback_data=f'del#{files["file_id"]}')]]
-        k = await msg.reply(text=f"<blockquote><b><u>❗️❗️❗️IMPORTANT❗️️❗️❗️</u></b>\n\nᴛʜɪs ᴍᴇssᴀɢᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ <b><u>10 mins</u> 🫥 <i></b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪssᴜᴇs)</i>.\n\n<b><i>ᴘʟᴇᴀsᴇ ғᴏʀᴡᴀʀᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ sᴀᴠᴇᴅ ᴍᴇssᴀɢᴇs ᴏʀ ᴀɴʏ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ.</i></b></blockquote>")
-        
-        await asyncio.sleep(600)
-        await msg.delete()
-        await k.edit_text("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ.. ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴀɢᴀɪɴ ᴛʜᴇɴ ᴄʟɪᴄᴋ ᴏɴ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ</b>", reply_markup=InlineKeyboardMarkup(btn))
+        warn_rich = build_link_delivery_rich_message(
+            "❗️❗️❗️ IMPORTANT ❗️❗️❗️",
+            [
+                bold("ᴛʜɪs ᴍᴇssᴀɢᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ 10 ᴍɪɴs"),
+                " (ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪssᴜᴇs).\n\nᴘʟᴇᴀsᴇ ғᴏʀᴡᴀʀᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ sᴀᴠᴇᴅ ᴍᴇssᴀɢᴇs ᴏʀ ᴀɴʏ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ.",
+            ],
+            [],
+        )
+        sent_warn = await send_rich_message(
+            client,
+            message.from_user.id,
+            warn_rich,
+            reply_to_message_id=msg.id,
+        )
+        if sent_warn:
+            await asyncio.sleep(600)
+            await delete_message_safe(client, message.from_user.id, msg.id)
+            deleted_rich = build_link_delivery_rich_message(
+                "✅ File Auto-Deleted",
+                ["✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ. ɪғ ʏᴏᴜ ᴡᴀɴᴛ ɪᴛ ᴀɢᴀɪɴ, ᴄʟɪᴄᴋ ᴛʜᴇ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ."],
+                btn,
+            )
+            await edit_rich_message(client, message.from_user.id, sent_warn["message_id"], deleted_rich)
+        else:
+            k = await msg.reply(text=f"<blockquote><b><u>❗️❗️❗️IMPORTANT❗️️❗️❗️</u></b>\n\nᴛʜɪs ᴍᴇssᴀɢᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ <b><u>10 mins</u> 🫥 <i></b>(ᴅᴜᴇ ᴛᴏ ᴄᴏᴘʏʀɪɢʜᴛ ɪssᴜᴇs)</i>.\n\n<b><i>ᴘʟᴇᴀsᴇ ғᴏʀᴡᴀʀᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ sᴀᴠᴇᴅ ᴍᴇssᴀɢᴇs ᴏʀ ᴀɴʏ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ.</i></b></blockquote>")
+            await asyncio.sleep(600)
+            await msg.delete()
+            await k.edit_text("<b>✅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ɪs sᴜᴄᴄᴇssғᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ.. ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴀɢᴀɪɴ ᴛʜᴇɴ ᴄʟɪᴄᴋ ᴏɴ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ</b>", reply_markup=InlineKeyboardMarkup(btn))
     except Exception as e:
         logger.error(f"Failed to send file: {e}")
         # Final fallback: Try sending just the file_id string if everything else failed
