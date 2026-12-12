@@ -26,6 +26,12 @@ from VLCBox.request_manager import (
     request_manager,
     resolve_request_file_query,
 )
+from VLCBox.telegram.streaming import (
+    StreamingReplyManager,
+    get_streaming_manager,
+    is_private_chat,
+    is_streaming_reply_enabled,
+)
 from VLCBox.util.file_properties import get_name, get_hash, get_media_file_size
 from VLCBox.util.rich_message import (
     answer_callback_safe,
@@ -59,6 +65,74 @@ SEARCH_OWNERS = {}
 SEARCH_CONTEXT = {}
 _CB_DEDUP = {}
 _MAX_STATE_ENTRIES = 2000
+
+_SERIES_QUERY_RE = re.compile(
+    r"\b(season|seasons|series|episode|episodes|s\d{1,2}|e\d{1,2}|s\d{1,2}e\d{1,2})\b",
+    re.IGNORECASE,
+)
+_AUTO_FILTER_IGNORED_PREFIX_RE = re.compile(r"((^/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)")
+
+
+def _classify_search_operation(query_text: str, files: Optional[list] = None) -> str:
+    """Classify a search query as series_search or movie_search for streaming prompts."""
+    if query_text and _SERIES_QUERY_RE.search(query_text):
+        return "series_search"
+    for item in files or ():
+        fname = item.get("file_name", "") if isinstance(item, dict) else ""
+        if fname and _SERIES_QUERY_RE.search(fname):
+            return "series_search"
+    return "movie_search"
+
+
+def _is_eligible_auto_filter_text(content: Optional[str]) -> bool:
+    if not isinstance(content, str) or not content.strip():
+        return False
+    if content.startswith("/") or content.startswith("#"):
+        return False
+    if _AUTO_FILTER_IGNORED_PREFIX_RE.findall(content):
+        return False
+    return len(content) < 100
+
+
+def _should_stream_private_search(message, content: Optional[str]) -> bool:
+    if not is_streaming_reply_enabled():
+        return False
+    chat = getattr(message, "chat", None)
+    chat_id = getattr(chat, "id", None)
+    chat_type = getattr(chat, "type", None)
+    if not is_private_chat(chat_id, chat_type):
+        return False
+    return _is_eligible_auto_filter_text(content)
+
+
+async def _safe_stream_update(
+    manager: Optional[StreamingReplyManager],
+    chat_id: int,
+    op_id: Optional[str],
+    text: str,
+) -> None:
+    if not manager or not op_id:
+        return
+    try:
+        await manager.update(chat_id, op_id, text)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Streaming draft update skipped: %s", type(exc).__name__)
+
+
+async def _deliver_or_edit_reply(client, message, reply_msg, text: str, **kwargs):
+    """Edit legacy progress message when present, or send a new permanent reply when streaming was used."""
+    if reply_msg is not None:
+        return await reply_msg.edit_text(text=text, **kwargs)
+    if hasattr(message, "reply_text"):
+        return await message.reply_text(text=text, **kwargs)
+    return await client.send_message(
+        chat_id=message.chat.id,
+        text=text,
+        reply_to_message_id=getattr(message, "id", None),
+        **kwargs,
+    )
 
 _DEBOUNCED_CB_EXACT = {
     "start", "clone", "filters", "global_filters", "help", "about",
@@ -438,6 +512,48 @@ async def pm_text(bot, message):
     if content.startswith("/") or content.startswith("#"): return  # ignore commands and hashtags
     if PM_SEARCH == True:
         ai_search = True
+        if _should_stream_private_search(message, content):
+            manager = get_streaming_manager()
+            op_type = _classify_search_operation(content)
+            op_id = f"pm:{message.chat.id}:{getattr(message, 'id', 0)}"
+            initial_text = (
+                "Searching the VLCBOX series catalogue..."
+                if op_type == "series_search"
+                else "Searching the VLCBOX catalogue..."
+            )
+            draft_id = None
+            try:
+                draft_id = await manager.start(
+                    message.chat.id,
+                    op_id,
+                    initial_text,
+                    chat_type=getattr(message.chat, "type", None),
+                    operation_type=op_type,
+                    client=bot,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Streaming start fallback (%s)", type(exc).__name__)
+                draft_id = None
+
+            if draft_id is not None:
+                try:
+                    await auto_filter(
+                        bot,
+                        content,
+                        message,
+                        None,
+                        ai_search,
+                        streaming_op_id=op_id,
+                        streaming_op_type=op_type,
+                        streaming_manager=manager,
+                    )
+                finally:
+                    if manager.get_draft_id(message.chat.id, op_id) is not None:
+                        await manager.cancel(message.chat.id, op_id)
+                return
+
         reply_msg = await bot.send_message(message.from_user.id, f"<b><i>Searching For {content} 🔍</i></b>", reply_to_message_id=message.id)
         await auto_filter(bot, content, message, reply_msg, ai_search)
     
@@ -2414,13 +2530,25 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_reply_markup(reply_markup)
     await answer_callback_safe(query, MSG_ALRT)
 
-async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
+async def auto_filter(
+    client,
+    name,
+    msg,
+    reply_msg,
+    ai_search,
+    spoll=False,
+    *,
+    streaming_op_id: Optional[str] = None,
+    streaming_op_type: Optional[str] = None,
+    streaming_manager: Optional[StreamingReplyManager] = None,
+):
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
+    manager = streaming_manager or (get_streaming_manager() if streaming_op_id else None)
     if not spoll:
         message = msg
-        if message.text.startswith("/"): return  # ignore commands
+        if message.text.startswith("/"): return False  # ignore commands
         if re.findall("((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
-            return
+            return False
         if len(message.text) < 100:
             search = name
             search = search.lower()
@@ -2441,16 +2569,45 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
             settings = await get_settings(message.chat.id)
             if not files:
                 if settings["spell_check"]:
-                    return await advantage_spell_chok(client, name, msg, reply_msg, ai_search)
+                    return await advantage_spell_chok(
+                        client,
+                        name,
+                        msg,
+                        reply_msg,
+                        ai_search,
+                        streaming_op_id=streaming_op_id,
+                        streaming_manager=manager,
+                    )
                 else:
-                    return await reply_msg.edit_text(f"**⚠️ No File Found For Your Query - {name}**\n**Make Sure Spelling Is Correct.**")
+                    async def _send_not_found():
+                        return await _deliver_or_edit_reply(
+                            client,
+                            message,
+                            reply_msg,
+                            f"**⚠️ No File Found For Your Query - {name}**\n**Make Sure Spelling Is Correct.**",
+                        )
+
+                    if streaming_op_id and manager:
+                        await manager.finish(message.chat.id, streaming_op_id, send_final_fn=_send_not_found)
+                    else:
+                        await _send_not_found()
+                    return False
         else:
-            return
+            return False
     else:
         message = msg.message.reply_to_message  # msg will be callback query
         search, files, offset, total_results = spoll
         settings = await get_settings(message.chat.id)
         await msg.message.delete()
+
+    effective_op_type = streaming_op_type or _classify_search_operation(search, files)
+    if streaming_op_id and manager:
+        check_msg = (
+            "Checking matching series & episodes..."
+            if effective_op_type == "series_search"
+            else "Checking matching titles..."
+        )
+        await _safe_stream_update(manager, message.chat.id, streaming_op_id, check_msg)
     pre = 'filep' if settings['file_secure'] else 'file'
     key = f"{message.chat.id}-{message.id}"
     req = message.from_user.id if message.from_user else 0
@@ -2512,6 +2669,8 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
         btn.append(
             [InlineKeyboardButton(text="𝐍𝐎 𝐌𝐎𝐑𝐄 𝐏𝐀𝐆𝐄𝐒 𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄",callback_data="pages")]
         )
+    if streaming_op_id and manager and settings.get("tmdb", TMDB):
+        await _safe_stream_update(manager, message.chat.id, streaming_op_id, "Fetching title details & metadata...")
     imdb = await get_poster(search, file=(files[0])['file_name']) if settings.get("tmdb", TMDB) else None
     cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
     time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(curr_time.second+(curr_time.microsecond/1000000)))
@@ -2562,31 +2721,19 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
             await delete_message_safe(client, target_chat_id, target_msg_id)
             await delete_message_safe(client, target_chat_id, message.id)
 
-    if is_rich_messages_enabled():
-        try:
-            has_poster = bool(imdb and imdb.get('poster'))
-            rich_results = build_search_results_rich_message(
-                search=search,
-                from_user=message.from_user,
-                chat_title=getattr(message.chat, "title", None),
-                total_results=int(total_results),
-                files=files,
-                button_rows=btn,
-                button_mode=bool(settings["button"]),
-                bot_username=temp.U_NAME,
-                chat_id_str=chat_id_str,
-                size_fn=get_size,
-                imdb=imdb,
-                include_poster=has_poster,
-            )
-            sent_rich = await send_rich_message(
-                client,
-                message.chat.id,
-                rich_results,
-                reply_to_message_id=message.id,
-            )
-            if not sent_rich and has_poster:
-                rich_results_no_poster = build_search_results_rich_message(
+    if streaming_op_id and manager:
+        prep_msg = (
+            "Preparing season & episode results..."
+            if effective_op_type == "series_search"
+            else "Preparing available results..."
+        )
+        await _safe_stream_update(manager, message.chat.id, streaming_op_id, prep_msg)
+
+    async def _deliver_final_search_result() -> Optional[int]:
+        if is_rich_messages_enabled():
+            try:
+                has_poster = bool(imdb and imdb.get('poster'))
+                rich_results = build_search_results_rich_message(
                     search=search,
                     from_user=message.from_user,
                     chat_title=getattr(message.chat, "title", None),
@@ -2598,46 +2745,103 @@ async def auto_filter(client, name, msg, reply_msg, ai_search, spoll=False):
                     chat_id_str=chat_id_str,
                     size_fn=get_size,
                     imdb=imdb,
-                    include_poster=False,
+                    include_poster=has_poster,
                 )
                 sent_rich = await send_rich_message(
                     client,
                     message.chat.id,
-                    rich_results_no_poster,
+                    rich_results,
                     reply_to_message_id=message.id,
                 )
-            if sent_rich:
-                _record_search_owner(key, message.chat.id, sent_rich["message_id"], req, context=search_ctx)
-                await delete_message_safe(client, message.chat.id, reply_msg.id)
-                await _run_auto_delete(message.chat.id, sent_rich["message_id"])
-                return
-        except Exception as exc:
-            logger.warning("Rich search send fallback (%s)", type(exc).__name__)
+                if not sent_rich and has_poster:
+                    rich_results_no_poster = build_search_results_rich_message(
+                        search=search,
+                        from_user=message.from_user,
+                        chat_title=getattr(message.chat, "title", None),
+                        total_results=int(total_results),
+                        files=files,
+                        button_rows=btn,
+                        button_mode=bool(settings["button"]),
+                        bot_username=temp.U_NAME,
+                        chat_id_str=chat_id_str,
+                        size_fn=get_size,
+                        imdb=imdb,
+                        include_poster=False,
+                    )
+                    sent_rich = await send_rich_message(
+                        client,
+                        message.chat.id,
+                        rich_results_no_poster,
+                        reply_to_message_id=message.id,
+                    )
+                if sent_rich:
+                    _record_search_owner(key, message.chat.id, sent_rich["message_id"], req, context=search_ctx)
+                    if reply_msg is not None:
+                        await delete_message_safe(client, message.chat.id, reply_msg.id)
+                    return sent_rich["message_id"]
+            except Exception as exc:
+                logger.warning("Rich search send fallback (%s)", type(exc).__name__)
 
-    if imdb and imdb.get('poster'):
-        try:
-            hehe = await message.reply_photo(photo=imdb.get('poster'), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
-            _record_search_owner(key, message.chat.id, hehe.id, req, context=search_ctx)
-            await delete_message_safe(client, message.chat.id, reply_msg.id)
-            await _run_auto_delete(message.chat.id, hehe.id)
-        except (MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty):
-            pic = imdb.get('poster')
-            poster = pic.replace('.jpg', "._V1_UX360.jpg")
-            hmm = await message.reply_photo(photo=poster, caption=cap, reply_markup=InlineKeyboardMarkup(btn))
-            _record_search_owner(key, message.chat.id, hmm.id, req, context=search_ctx)
-            await delete_message_safe(client, message.chat.id, reply_msg.id)
-            await _run_auto_delete(message.chat.id, hmm.id)
-        except Exception as e:
-            logger.exception(e)
-            fek = await reply_msg.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn))
-            _record_search_owner(key, message.chat.id, fek.id, req, context=search_ctx)
-            await _run_auto_delete(message.chat.id, fek.id)
-    else:
-        fuk = await reply_msg.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True)
+        if imdb and imdb.get('poster'):
+            try:
+                hehe = await message.reply_photo(photo=imdb.get('poster'), caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+                _record_search_owner(key, message.chat.id, hehe.id, req, context=search_ctx)
+                if reply_msg is not None:
+                    await delete_message_safe(client, message.chat.id, reply_msg.id)
+                return hehe.id
+            except (MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty):
+                pic = imdb.get('poster')
+                poster = pic.replace('.jpg', "._V1_UX360.jpg")
+                hmm = await message.reply_photo(photo=poster, caption=cap, reply_markup=InlineKeyboardMarkup(btn))
+                _record_search_owner(key, message.chat.id, hmm.id, req, context=search_ctx)
+                if reply_msg is not None:
+                    await delete_message_safe(client, message.chat.id, reply_msg.id)
+                return hmm.id
+            except Exception as e:
+                logger.exception(e)
+                fek = await _deliver_or_edit_reply(client, message, reply_msg, text=cap, reply_markup=InlineKeyboardMarkup(btn))
+                _record_search_owner(key, message.chat.id, fek.id, req, context=search_ctx)
+                return fek.id
+
+        fuk = await _deliver_or_edit_reply(
+            client,
+            message,
+            reply_msg,
+            text=cap,
+            reply_markup=InlineKeyboardMarkup(btn),
+            disable_web_page_preview=True,
+        )
         _record_search_owner(key, message.chat.id, fuk.id, req, context=search_ctx)
-        await _run_auto_delete(message.chat.id, fuk.id)
+        return fuk.id
 
-async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
+    if streaming_op_id and manager:
+        try:
+            sent_msg_id = await manager.finish(
+                message.chat.id,
+                streaming_op_id,
+                send_final_fn=_deliver_final_search_result,
+            )
+        except Exception as exc:
+            logger.error("Final search message delivery failed for chat_id=%s: %s", message.chat.id, type(exc).__name__)
+            raise
+    else:
+        sent_msg_id = await _deliver_final_search_result()
+
+    if sent_msg_id:
+        await _run_auto_delete(message.chat.id, sent_msg_id)
+    return True
+
+async def advantage_spell_chok(
+    client,
+    name,
+    msg,
+    reply_msg,
+    vj_search,
+    *,
+    streaming_op_id: Optional[str] = None,
+    streaming_manager: Optional[StreamingReplyManager] = None,
+):
+    manager = streaming_manager or (get_streaming_manager() if streaming_op_id else None)
     mv_id = msg.id
     mv_rqst = name
     reqstr1 = msg.from_user.id if msg.from_user else 0
@@ -2647,6 +2851,8 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|br((o|u)h?)*|^h(e|a)?(l)*(o)*|mal(ayalam)?|t(h)?amil|file|that|find|und(o)*|kit(t(i|y)?)?o(w)?|thar(u)?(o)*w?|kittum(o)*|aya(k)*(um(o)*)?|full\smovie|any(one)|with\ssubtitle(s)?)",
         "", msg.text, flags=re.IGNORECASE)  # plis contribute some common words
     query = query.strip() + " movie"
+    if streaming_op_id and manager:
+        await _safe_stream_update(manager, msg.chat.id, streaming_op_id, "Checking catalogue & spelling metadata...")
     try:
         movies = await get_poster(mv_rqst, bulk=True)
     except Exception as e:
@@ -2658,10 +2864,19 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-        k = await reply_msg.edit_text(text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
+
+        async def _send_spell_err():
+            return await _deliver_or_edit_reply(
+                client, msg, reply_msg, text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button)
+            )
+
+        if streaming_op_id and manager:
+            k = await manager.finish(msg.chat.id, streaming_op_id, send_final_fn=_send_spell_err)
+        else:
+            k = await _send_spell_err()
         await asyncio.sleep(30)
         await k.delete()
-        return
+        return False
     movielist = []
     if not movies:
         reqst_gle = mv_rqst.replace(" ", "+")
@@ -2671,16 +2886,28 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-        k = await reply_msg.edit_text(text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
+
+        async def _send_spell_empty():
+            return await _deliver_or_edit_reply(
+                client, msg, reply_msg, text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button)
+            )
+
+        if streaming_op_id and manager:
+            k = await manager.finish(msg.chat.id, streaming_op_id, send_final_fn=_send_spell_empty)
+        else:
+            k = await _send_spell_empty()
         await asyncio.sleep(30)
         await k.delete()
-        return
+        return False
     movielist += [movie.get('title') for movie in movies]
     movielist += [f"{movie.get('title')} {movie.get('year')}" for movie in movies]
     SPELL_CHECK[mv_id] = movielist
     if AI_SPELL_CHECK == True and vj_search == True:
         vj_search_new = False
-        vj_ai_msg = await reply_msg.edit_text("<b><i>I Am Trying To Find Your Movie With Your Wrong Spelling.</i></b>")
+        if streaming_op_id and manager:
+            await _safe_stream_update(manager, msg.chat.id, streaming_op_id, "Checking alternate spelling matches...")
+        else:
+            vj_ai_msg = await reply_msg.edit_text("<b><i>I Am Trying To Find Your Movie With Your Wrong Spelling.</i></b>")
         movienamelist = []
         movienamelist += [movie.get('title') for movie in movies]
         for VLCBox in movienamelist:
@@ -2689,7 +2916,17 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
             except:
                 pass
             if mv_rqst.startswith(VLCBox[0]):
-                await auto_filter(client, VLCBox, msg, reply_msg, vj_search_new)
+                delivered = await auto_filter(
+                    client,
+                    VLCBox,
+                    msg,
+                    reply_msg,
+                    vj_search_new,
+                    streaming_op_id=streaming_op_id,
+                    streaming_manager=manager,
+                )
+                if streaming_op_id and delivered:
+                    return True
                 break
         reqst_gle = mv_rqst.replace(" ", "+")
         button = [[
@@ -2698,10 +2935,19 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
-        k = await reply_msg.edit_text(text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button))
+
+        async def _send_ai_not_found():
+            return await _deliver_or_edit_reply(
+                client, msg, reply_msg, text=script.I_CUDNT.format(mv_rqst), reply_markup=InlineKeyboardMarkup(button)
+            )
+
+        if streaming_op_id and manager and manager.get_draft_id(msg.chat.id, streaming_op_id) is not None:
+            k = await manager.finish(msg.chat.id, streaming_op_id, send_final_fn=_send_ai_not_found)
+        else:
+            k = await _send_ai_not_found()
         await asyncio.sleep(30)
         await k.delete()
-        return
+        return False
     else:
         btn = [
             [
@@ -2716,10 +2962,20 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
             InlineKeyboardButton(text="Rᴇǫᴜᴇsᴛ", callback_data=build_request_file_callback(mv_rqst)),
             InlineKeyboardButton(text="Close", callback_data=f'spol#{reqstr1}#close_spellcheck')
         ])
-        spell_check_del = await reply_msg.edit_text(
-            text=script.CUDNT_FND.format(mv_rqst),
-            reply_markup=InlineKeyboardMarkup(btn)
-        )
+
+        async def _send_spell_options():
+            return await _deliver_or_edit_reply(
+                client,
+                msg,
+                reply_msg,
+                text=script.CUDNT_FND.format(mv_rqst),
+                reply_markup=InlineKeyboardMarkup(btn),
+            )
+
+        if streaming_op_id and manager:
+            spell_check_del = await manager.finish(msg.chat.id, streaming_op_id, send_final_fn=_send_spell_options)
+        else:
+            spell_check_del = await _send_spell_options()
         try:
             if settings['auto_delete']:
                 await asyncio.sleep(600)
@@ -2731,6 +2987,7 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
             if settings['auto_delete']:
                 await asyncio.sleep(600)
                 await spell_check_del.delete()
+        return False
 
 async def manual_filters(client, message, text=False):
     settings = await get_settings(message.chat.id)

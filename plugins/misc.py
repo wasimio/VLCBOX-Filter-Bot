@@ -3,11 +3,16 @@ from VLCBox.util.base_clients import MainBot
 # Subscribe YouTube Channel For Amazing Bot @vlcbox
 # Ask Doubt on telegram @rickakhtar
 
-import os, logging, time
+import os, logging, time, asyncio
 from pyrogram import Client, filters, enums
 from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant, MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
 from info import IMDB_TEMPLATE
-from utils import extract_user, get_file_id, get_poster, last_online 
+from utils import extract_user, get_file_id, get_poster, last_online
+from VLCBox.telegram.streaming import (
+    get_streaming_manager,
+    is_private_chat,
+    is_streaming_reply_enabled,
+)
 from datetime import datetime
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 
@@ -134,8 +139,64 @@ async def who_is(client, message):
 @MainBot.on_message(filters.command(["imdb", 'search']))
 async def imdb_search(client, message):
     if ' ' in message.text:
-        k = await message.reply('Searching ImDB')
         r, title = message.text.split(None, 1)
+        chat = getattr(message, "chat", None)
+        chat_id = getattr(chat, "id", None)
+        chat_type = getattr(chat, "type", None)
+
+        if is_streaming_reply_enabled() and is_private_chat(chat_id, chat_type):
+            manager = get_streaming_manager()
+            op_id = f"imdb:{chat_id}:{getattr(message, 'id', 0)}"
+            draft_id = None
+            try:
+                draft_id = await manager.start(
+                    chat_id,
+                    op_id,
+                    "Searching TMDB metadata...",
+                    chat_type=chat_type,
+                    operation_type="metadata_lookup",
+                    client=client,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Metadata streaming start fallback (%s)", type(exc).__name__)
+                draft_id = None
+
+            if draft_id is not None:
+                try:
+                    movies = await get_poster(title, bulk=True)
+                    if not movies:
+                        return await manager.finish(
+                            chat_id,
+                            op_id,
+                            send_final_fn=lambda: message.reply("No results Found"),
+                        )
+                    try:
+                        await manager.update(chat_id, op_id, "Preparing metadata matches...")
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass
+                    btn = [
+                        [
+                            InlineKeyboardButton(
+                                text=f"{(movie.get('title') or movie.get('name'))} - {(movie.get('release_date') or movie.get('first_air_date') or 'N/A')}",
+                                callback_data=f"imdb#{movie['id']}",
+                            )
+                        ]
+                        for movie in movies
+                    ]
+                    return await manager.finish(
+                        chat_id,
+                        op_id,
+                        send_final_fn=lambda: message.reply('Here is what i found on TMDB', reply_markup=InlineKeyboardMarkup(btn)),
+                    )
+                finally:
+                    if manager.get_draft_id(chat_id, op_id) is not None:
+                        await manager.cancel(chat_id, op_id)
+
+        k = await message.reply('Searching ImDB')
         movies = await get_poster(title, bulk=True)
         if not movies:
             return await message.reply("No results Found")

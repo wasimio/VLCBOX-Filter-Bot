@@ -26,7 +26,9 @@ from plugins.clone import restart_bots
 
 from VLCBox.bot import VLCBoxBot
 from VLCBox.downloader.manager import get_download_manager
+from VLCBox.telegram.streaming import close_streaming_resources
 from VLCBox.util.keepalive import ping_server
+from VLCBox.util.rich_message import close_rich_session
 from VLCBox.bot.clients import initialize_clients
 
 ppath = "plugins/*.py"
@@ -87,7 +89,11 @@ async def start():
     await app.setup()
     bind_address = "0.0.0.0"
     await web.TCPSite(app, bind_address, PORT).start()
-    await idle()
+    try:
+        await idle()
+    finally:
+        await close_streaming_resources()
+        await close_rich_session()
 
 
 if __name__ == '__main__':
