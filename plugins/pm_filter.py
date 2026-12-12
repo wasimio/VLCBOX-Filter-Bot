@@ -3,7 +3,7 @@ from VLCBox.util.base_clients import MainBot
 # Subscribe Telegram Channel For Amazing Bot @vlcbox
 # Ask Doubt on telegram @rickakhtar
 
-import os, logging, string, asyncio, time, re, ast, random, math, pytz, pyrogram
+import os, logging, string, asyncio, time, re, ast, random, math, pytz, pyrogram, html
 from typing import Optional
 from datetime import datetime, timedelta, date, time
 from Script import script
@@ -19,6 +19,13 @@ from database.filters_mdb import del_all, find_filter, get_filters
 from database.connections_mdb import mydb, active_connection, all_connections, delete_connection, if_active, make_active, make_inactive
 from database.gfilters_mdb import find_gfilter, get_gfilters, del_allg
 from urllib.parse import quote_plus
+from VLCBox.request_manager import (
+    UNAUTHORIZED_ALERT,
+    build_request_file_callback,
+    is_authorized_admin,
+    request_manager,
+    resolve_request_file_query,
+)
 from VLCBox.util.file_properties import get_name, get_hash, get_media_file_size
 from VLCBox.util.rich_message import (
     answer_callback_safe,
@@ -1923,115 +1930,126 @@ async def cb_handler(client: Client, query: CallbackQuery):
             await query.message.edit_reply_markup(reply_markup)
 
     elif query.data.startswith("show_option"):
-        ident, from_user = query.data.split("#")
+        try:
+            _, from_user = query.data.split("#", 1)
+        except ValueError:
+            return await answer_callback_safe(query, "Invalid request action.", show_alert=True)
         btn = [[
                 InlineKeyboardButton("Uɴᴀᴠᴀɪʟᴀʙʟᴇ", callback_data=f"unavailable#{from_user}"),
                 InlineKeyboardButton("Uᴘʟᴏᴀᴅᴇᴅ", callback_data=f"uploaded#{from_user}")
              ],[
                 InlineKeyboardButton("Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ", callback_data=f"already_available#{from_user}")
               ]]
-        if query.from_user.id in ADMINS:
+        if is_authorized_admin(query.from_user):
             try:
-                user = await client.get_users(int(from_user))
-                reply_markup = InlineKeyboardMarkup(btn)
-                await query.message.edit_reply_markup(reply_markup)
-                await query.answer("Hᴇʀᴇ ᴀʀᴇ ᴛʜᴇ ᴏᴘᴛɪᴏɴs !")
+                await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
+                await answer_callback_safe(query, "Hᴇʀᴇ ᴀʀᴇ ᴛʜᴇ ᴏᴘᴛɪᴏɴs !")
             except Exception as e:
-                logger.error(e)
-                await query.answer("Error! User might have deleted account.", show_alert=True)
+                logger.error("Error in show_option handler: %s", type(e).__name__)
+                await answer_callback_safe(query, "Could not update options.", show_alert=True)
         else:
-            await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
+            await answer_callback_safe(query, UNAUTHORIZED_ALERT, show_alert=True)
+        return
         
     elif query.data.startswith("unavailable"):
-        ident, from_user = query.data.split("#")
-        btn = [[InlineKeyboardButton("⚠️ Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️", callback_data=f"unalert#{from_user}")]]
+        try:
+            _, from_user = query.data.split("#", 1)
+            target_uid = int(from_user)
+        except (ValueError, TypeError):
+            return await answer_callback_safe(query, "Invalid request data.", show_alert=True)
+        btn = [[InlineKeyboardButton("⚠️ Uɴᴀᴠᴀɪʟᴀʙʟᴇ ⚠️", callback_data=f"unalert#{target_uid}")]]
         btn2 = [[
                  InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs ᴄʜᴀɴɴᴇʟ', url=CHNL_LNK),
-                 InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT}")
+                 InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT.lstrip('@')}")
                ]]
-        if query.from_user.id in ADMINS:
+        if is_authorized_admin(query.from_user):
             try:
-                user = await client.get_users(int(from_user))
-                content = query.message.text or "Request"
+                content = html.escape(query.message.text or "Request")
                 try:
                     await query.message.edit_text(f"<b><strike>{content}</strike></b>", reply_markup=InlineKeyboardMarkup(btn))
                 except Exception:
                     pass
-                await query.answer("Sᴇᴛ ᴛᴏ Uɴᴀᴠᴀɪʟᴀʙʟᴇ !")
+                await answer_callback_safe(query, "Sᴇᴛ ᴛᴏ Uɴᴀᴠᴀɪʟᴀʙʟᴇ !")
                 try:
-                    await client.send_message(chat_id=int(from_user), text=f"<b>Hᴇʏ {user.mention}, Sᴏʀʀʏ Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ. Sᴏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs ᴄᴀɴ'ᴛ ᴜᴘʟᴏᴀᴅ ɪᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
-                except UserIsBlocked:
-                    if SUPPORT_CHAT_ID:
-                        await client.send_message(chat_id=int(SUPPORT_CHAT_ID), text=f"<b>Hᴇʏ {user.mention}, Sᴏʀʀʏ Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ. Sᴏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs ᴄᴀɴ'ᴛ ᴜᴘʟᴏᴀᴅ ɪᴛ.\n\nNᴏᴛᴇ: Tʜɪs ᴍᴇssᴀɢᴇ ɪs sᴇɴᴛ ᴛᴏ ᴛʜɪs ɢʀᴏᴜᴘ ʙᴇᴄᴀᴜsᴇ ʏᴏᴜ'ᴠᴇ ʙʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ. Tᴏ sᴇɴᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ PM, Mᴜsᴛ ᴜɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                    await client.send_message(chat_id=target_uid, text="<b>Hᴇʏ, Sᴏʀʀʏ Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ. Sᴏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs ᴄᴀɴ'ᴛ ᴜᴘʟᴏᴀᴅ ɪᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                except (UserIsBlocked, PeerIdInvalid) as e:
+                    logger.warning("Could not DM user %s for unavailable request: %s", target_uid, type(e).__name__)
                 except Exception as e:
-                    logger.error(f"Error notifying user: {e}")
+                    logger.error("Error notifying user %s: %s", target_uid, type(e).__name__)
             except Exception as e:
-                logger.error(f"Error in unavailable handler: {e}")
-                await query.answer("Error processing request!", show_alert=True)
+                logger.error("Error in unavailable handler: %s", type(e).__name__)
+                await answer_callback_safe(query, "Error processing request!", show_alert=True)
         else:
-            await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
+            await answer_callback_safe(query, UNAUTHORIZED_ALERT, show_alert=True)
+        return
 
     elif query.data.startswith("uploaded"):
-        ident, from_user = query.data.split("#")
-        btn = [[InlineKeyboardButton("✅ Uᴘʟᴏᴀᴅᴇᴅ ✅", callback_data=f"upalert#{from_user}")]]
+        try:
+            _, from_user = query.data.split("#", 1)
+            target_uid = int(from_user)
+        except (ValueError, TypeError):
+            return await answer_callback_safe(query, "Invalid request data.", show_alert=True)
+        btn = [[InlineKeyboardButton("✅ Uᴘʟᴏᴀᴅᴇᴅ ✅", callback_data=f"upalert#{target_uid}")]]
         btn2 = [[
                  InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs ᴄʜᴀɴɴᴇʟ', url=CHNL_LNK),
-                 InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT}")
+                 InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT.lstrip('@')}")
                ],[
                  InlineKeyboardButton("ʀᴇᴏ̨ᴜᴇsᴛ ɢʀᴏᴜᴘ ʟɪɴᴋ", url=GRP_LNK)
                ]]
-        if query.from_user.id in ADMINS:
+        if is_authorized_admin(query.from_user):
             try:
-                user = await client.get_users(int(from_user))
-                content = query.message.text or "Request"
+                content = html.escape(query.message.text or "Request")
                 try:
                     await query.message.edit_text(f"<b><strike>{content}</strike></b>", reply_markup=InlineKeyboardMarkup(btn))
                 except Exception:
                     pass
-                await query.answer("Sᴇᴛ ᴛᴏ Uᴘʟᴏᴀᴅᴇᴅ !")
+                await answer_callback_safe(query, "Sᴇᴛ ᴛᴏ Uᴘʟᴏᴀᴅᴇᴅ !")
                 try:
-                    await client.send_message(chat_id=int(from_user), text=f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
-                except UserIsBlocked:
-                    if SUPPORT_CHAT_ID:
-                        await client.send_message(chat_id=int(SUPPORT_CHAT_ID), text=f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.\n\nNᴏᴛᴇ: Tʜɪs ᴍᴇssᴀɢᴇ ɪs sᴇɴᴛ ᴛᴏ ᴛʜɪs ɢʀᴏᴜᴘ ʙᴇᴄᴀᴜsᴇ ʏᴏᴜ'ᴠᴇ ʙʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ. Tᴏ sᴇɴᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ PM, Mᴜsᴛ ᴜɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                    await client.send_message(chat_id=target_uid, text="<b>Hᴇʏ, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴜᴘʟᴏᴀᴅᴇᴅ ʙʏ ᴏᴜʀ ᴍᴏᴅᴇʀᴀᴛᴏʀs. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                except (UserIsBlocked, PeerIdInvalid) as e:
+                    logger.warning("Could not DM user %s for uploaded request: %s", target_uid, type(e).__name__)
                 except Exception as e:
-                    logger.error(f"Error notifying user: {e}")
+                    logger.error("Error notifying user %s: %s", target_uid, type(e).__name__)
             except Exception as e:
-                logger.error(f"Error in uploaded handler: {e}")
-                await query.answer("Error processing request!", show_alert=True)
+                logger.error("Error in uploaded handler: %s", type(e).__name__)
+                await answer_callback_safe(query, "Error processing request!", show_alert=True)
         else:
-            await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
+            await answer_callback_safe(query, UNAUTHORIZED_ALERT, show_alert=True)
+        return
 
     elif query.data.startswith("already_available"):
-        ident, from_user = query.data.split("#")
-        btn = [[InlineKeyboardButton("🟢 Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ 🟢", callback_data=f"alalert#{from_user}")]]
+        try:
+            _, from_user = query.data.split("#", 1)
+            target_uid = int(from_user)
+        except (ValueError, TypeError):
+            return await answer_callback_safe(query, "Invalid request data.", show_alert=True)
+        btn = [[InlineKeyboardButton("🟢 Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ 🟢", callback_data=f"alalert#{target_uid}")]]
         btn2 = [[
              InlineKeyboardButton('ᴜᴘᴅᴀᴛᴇs ᴄʜᴀɴɴᴇʟ', url=CHNL_LNK),
-             InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT}")
+             InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ', url=f"https://t.me/{SUPPORT_CHAT.lstrip('@')}")
         ],[
              InlineKeyboardButton("ʀᴇᴏ̨ᴜᴇsᴛ ɢʀᴏᴜᴘ ʟɪɴᴋ", url=GRP_LNK)
         ]]
-        if query.from_user.id in ADMINS:
+        if is_authorized_admin(query.from_user):
             try:
-                user = await client.get_users(int(from_user))
-                content = query.message.text or "Request"
+                content = html.escape(query.message.text or "Request")
                 try:
                     await query.message.edit_text(f"<b><strike>{content}</strike></b>", reply_markup=InlineKeyboardMarkup(btn))
                 except Exception:
                     pass
-                await query.answer("Sᴇᴛ ᴛᴏ Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ !")
+                await answer_callback_safe(query, "Sᴇᴛ ᴛᴏ Aʟʀᴇᴀᴅʏ Aᴠᴀɪʟᴀʙʟᴇ !")
                 try:
-                    await client.send_message(chat_id=int(from_user), text=f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ᴏɴ ᴏᴜʀ ʙᴏᴛ's ᴅᴀᴛᴀʙᴀsᴇ. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
-                except UserIsBlocked:
-                    if SUPPORT_CHAT_ID:
-                        await client.send_message(chat_id=int(SUPPORT_CHAT_ID), text=f"<b>Hᴇʏ {user.mention}, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ᴏɴ ᴏᴜʀ ʙᴏᴛ's ᴅᴀᴛᴀʙᴀsᴇ. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.\n\nNᴏᴛᴇ: Tʜɪs ᴍᴇssᴀɢᴇ ɪs sᴇɴᴛ ᴛᴏ ᴛʜɪs ɢʀᴏᴜᴘ ʙᴇᴄᴀᴜsᴇ ʏᴏᴜ'ᴠᴇ ʙʟᴏᴄᴋᴇᴅ ᴛʜᴇ ʙᴏᴛ. Tᴏ sᴇɴᴅ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ʏᴏᴜʀ PM, Mᴜsᴛ ᴜɴʙʟᴏᴄᴋ ᴛʜᴇ ʙᴏᴛ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                    await client.send_message(chat_id=target_uid, text="<b>Hᴇʏ, Yᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛ ɪs ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ᴏɴ ᴏᴜʀ ʙᴏᴛ's ᴅᴀᴛᴀʙᴀsᴇ. Kɪɴᴅʟʏ sᴇᴀʀᴄʜ ɪɴ ᴏᴜʀ Gʀᴏᴜᴘ.</b>", reply_markup=InlineKeyboardMarkup(btn2))
+                except (UserIsBlocked, PeerIdInvalid) as e:
+                    logger.warning("Could not DM user %s for already_available request: %s", target_uid, type(e).__name__)
                 except Exception as e:
-                    logger.error(f"Error notifying user: {e}")
+                    logger.error("Error notifying user %s: %s", target_uid, type(e).__name__)
             except Exception as e:
-                logger.error(f"Error in already_available handler: {e}")
-                await query.answer("Error processing request!", show_alert=True)
+                logger.error("Error in already_available handler: %s", type(e).__name__)
+                await answer_callback_safe(query, "Error processing request!", show_alert=True)
         else:
-            await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
+            await answer_callback_safe(query, UNAUTHORIZED_ALERT, show_alert=True)
+        return
 
     elif query.data.startswith("alalert"):
         ident, from_user = query.data.split("#")
@@ -2057,23 +2075,52 @@ async def cb_handler(client: Client, query: CallbackQuery):
         else:
             await query.answer("Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜғғɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
     elif query.data.startswith("request_file"):
-        ident, content = query.data.split("#", 1)
-        user_id = query.from_user.id
-        mention = query.from_user.mention
-        
-        if REQST_CHANNEL is not None:
-            btn = [[
-                InlineKeyboardButton('Show Options', callback_data=f'show_option#{user_id}')
-            ]]
-            await client.send_message(
-                chat_id=REQST_CHANNEL, 
-                text=f"<b>𝖱𝖾𝗉𝗈𝗋𝗍𝖾𝗋 : {mention} ({user_id})\n\n𝖬𝖾𝗌𝗌𝖺𝗀𝖾 : {content} (Requested via Button)</b>", 
-                reply_markup=InlineKeyboardMarkup(btn)
+        try:
+            _, payload = query.data.split("#", 1)
+        except ValueError:
+            return await answer_callback_safe(query, "Invalid request data.", show_alert=True)
+
+        if REQST_CHANNEL is None:
+            return await answer_callback_safe(query, "Request system is currently disabled.", show_alert=True)
+
+        content = resolve_request_file_query(payload)
+        if not content or len(content.strip()) < 3:
+            return await answer_callback_safe(
+                query,
+                "This request button has expired or is too short. Please use /request <title>.",
+                show_alert=True,
             )
-            await query.answer("Your request has been added! Please wait for some time.", show_alert=True)
-            await query.message.edit_text(f"<b>ʏᴏᴜʀ ʀᴇǫᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴀᴅᴅᴇᴅ! ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ ғᴏʀ sᴏᴍᴇ ᴛɪᴍᴇ.\n\nᴏᴜʀ ᴀᴅᴍɪɴs ᴡɪʟʟ ᴜᴘʟᴏᴀᴅ ʏᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛᴇᴅ ᴄᴏɴᴛᴇɴᴛ sᴏᴏɴ!</b>")
-        else:
-            await query.answer("Request system is currently disabled.", show_alert=True)
+
+        msg = getattr(query, "message", None)
+        chat_id = getattr(getattr(msg, "chat", None), "id", None)
+        msg_link = getattr(msg, "link", None)
+        try:
+            req_doc = await request_manager.submit_request(
+                client,
+                user=query.from_user,
+                requested_title=content,
+                source="button",
+                source_chat_id=chat_id,
+                source_message_link=msg_link,
+            )
+        except Exception as exc:
+            logger.error("Failed request_file submission: %s", type(exc).__name__)
+            return await answer_callback_safe(query, "Unable to submit request right now.", show_alert=True)
+
+        if not req_doc:
+            return await answer_callback_safe(query, "Unable to submit request.", show_alert=True)
+
+        await answer_callback_safe(query, "Your request has been added! Please wait for some time.", show_alert=True)
+        if msg is not None:
+            try:
+                await msg.edit_text(
+                    f"<b>ʏᴏᴜʀ ʀᴇǫᴜᴇsᴛ ʜᴀs ʙᴇᴇɴ ᴀᴅᴅᴇᴅ! ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ ғᴏʀ sᴏᴍᴇ ᴛɪᴍᴇ.\n\n"
+                    f"🔖 Request ID: <code>{req_doc['request_id']}</code>\n\n"
+                    f"ᴏᴜʀ ᴀᴅᴍɪɴs ᴡɪʟʟ ᴜᴘʟᴏᴀᴅ ʏᴏᴜʀ ʀᴇᴏ̨ᴜᴇsᴛᴇᴅ ᴄᴏɴᴛᴇɴᴛ sᴏᴏɴ!</b>"
+                )
+            except Exception:
+                pass
+        return
 
     elif query.data.startswith("generate_stream_link"):
         _, file_id = query.data.split(":")
@@ -2607,7 +2654,7 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         reqst_gle = mv_rqst.replace(" ", "+")
         button = [[
             InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}"),
-            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=f"request_file#{mv_rqst}")
+            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=build_request_file_callback(mv_rqst))
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
@@ -2620,7 +2667,7 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         reqst_gle = mv_rqst.replace(" ", "+")
         button = [[
             InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}"),
-            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=f"request_file#{mv_rqst}")
+            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=build_request_file_callback(mv_rqst))
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
@@ -2647,7 +2694,7 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
         reqst_gle = mv_rqst.replace(" ", "+")
         button = [[
             InlineKeyboardButton("Gᴏᴏɢʟᴇ", url=f"https://www.google.com/search?q={reqst_gle}"),
-            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=f"request_file#{mv_rqst}")
+            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ", callback_data=build_request_file_callback(mv_rqst))
         ]]
         if NO_RESULTS_MSG:
             await client.send_message(chat_id=LOG_CHANNEL, text=(script.NORSLTS.format(reqstr.id, reqstr.mention, mv_rqst)))
@@ -2666,7 +2713,7 @@ async def advantage_spell_chok(client, name, msg, reply_msg, vj_search):
             for k, movie_name in enumerate(movielist)
         ]
         btn.append([
-            InlineKeyboardButton(text="Rᴇǫᴜᴇsᴛ", callback_data=f"request_file#{mv_rqst}"),
+            InlineKeyboardButton(text="Rᴇǫᴜᴇsᴛ", callback_data=build_request_file_callback(mv_rqst)),
             InlineKeyboardButton(text="Close", callback_data=f'spol#{reqstr1}#close_spellcheck')
         ])
         spell_check_del = await reply_msg.edit_text(
