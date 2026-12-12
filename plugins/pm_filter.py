@@ -2208,8 +2208,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
             )
 
         msg = getattr(query, "message", None)
-        chat_id = getattr(getattr(msg, "chat", None), "id", None)
-        msg_link = getattr(msg, "link", None)
+        chat = getattr(msg, "chat", None)
+        chat_id = getattr(chat, "id", None)
+        chat_type = getattr(chat, "type", None)
+        is_private = chat_type == enums.ChatType.PRIVATE or str(chat_type).lower().endswith("private")
+        msg_link = None if is_private else getattr(msg, "link", None)
         try:
             req_doc = await request_manager.submit_request(
                 client,

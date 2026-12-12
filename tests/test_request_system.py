@@ -833,6 +833,10 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
 
         kb = build_admin_request_keyboard("REQ-1001", message_link="https://t.me/c/1/2")
         self.assertEqual(len(kb.inline_keyboard), 3)
+        kb_pm = build_admin_request_keyboard("REQ-1001", message_link=None)
+        self.assertEqual(len(kb_pm.inline_keyboard), 2)
+        kb_invalid = build_admin_request_keyboard("REQ-1001", message_link="invalid://link")
+        self.assertEqual(len(kb_invalid.inline_keyboard), 2)
         text = format_admin_request_text(
             {
                 "request_id": "REQ-1001",
@@ -982,6 +986,7 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
         pm_filter_src = (ROOT / "plugins" / "pm_filter.py").read_text(encoding="utf-8")
 
         self.assertIn("request_manager.submit_request(", commands_src)
+        self.assertIn("(filters.group | filters.private)", commands_src)
         self.assertIn("async def total_requests", commands_src)
         self.assertIn("async def purge_requests", commands_src)
 

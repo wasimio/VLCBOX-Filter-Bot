@@ -1015,7 +1015,7 @@ async def save_template(client, message):
     await sts.edit(f"Successfully changed template for {title} to\n\n{template}")
 
 
-@MainBot.on_message((filters.command(["request", "Request"]) | filters.regex("#request") | filters.regex("#Request")) & filters.group)
+@MainBot.on_message((filters.command(["request", "Request"]) | filters.regex(r"(?i)#request")) & (filters.group | filters.private) & filters.incoming)
 async def requests(bot, message):
     if REQST_CHANNEL is None:
         return  # Must add REQST_CHANNEL to use this feature
@@ -1025,19 +1025,24 @@ async def requests(bot, message):
     raw_text = message.text or ""
     cleaned_text = re.sub(r"(?i)(?:^|\s)[/#]request(?:@\w+)?", " ", raw_text).strip()
 
+    chat_type = getattr(getattr(message, "chat", None), "type", None)
+    is_private = chat_type == enums.ChatType.PRIVATE or str(chat_type).lower().endswith("private")
+
     content = ""
-    source_link = getattr(message, "link", None)
+    source_link = None if is_private else getattr(message, "link", None)
     if len(cleaned_text) >= 3:
         content = cleaned_text
     elif message.reply_to_message:
         content = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
-        source_link = getattr(message.reply_to_message, "link", None) or source_link
+        if not is_private:
+            source_link = getattr(message.reply_to_message, "link", None) or source_link
     else:
         content = cleaned_text
 
     if len(content) < 3:
         await message.reply_text(
-            "<b>You must type about your request [Minimum 3 Characters]. Requests can't be empty.</b>"
+            "<b>You must type about your request [Minimum 3 Characters]. Requests can't be empty.\n\n"
+            "Example: <code>/request Avengers Endgame</code></b>"
         )
         return
 
@@ -1046,12 +1051,12 @@ async def requests(bot, message):
             bot,
             user=message.from_user,
             requested_title=content,
-            source="command",
+            source="pm_command" if is_private else "command",
             source_chat_id=message.chat.id,
             source_message_link=source_link,
         )
     except Exception:
-        logger.exception("Error submitting request from group=%s user=%s", message.chat.id, message.from_user.id)
+        logger.exception("Error submitting request from chat_id=%s user=%s", message.chat.id, message.from_user.id)
         await message.reply_text("<b>Unable to submit your request right now. Please try again later.</b>")
         return
 

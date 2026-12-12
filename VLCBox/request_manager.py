@@ -407,6 +407,10 @@ def format_admin_request_text(
     return "\n".join(lines)
 
 
+def _is_valid_tme_link(url: Optional[str]) -> bool:
+    return isinstance(url, str) and url.startswith(("https://t.me/", "http://t.me/"))
+
+
 def build_admin_request_keyboard(
     request_id: str,
     message_link: Optional[str] = None,
@@ -421,7 +425,7 @@ def build_admin_request_keyboard(
             InlineKeyboardButton("💬 Custom Reply", callback_data=make_request_callback(CB_REPLY_PREFIX, request_id)),
         ],
     ]
-    if message_link:
+    if _is_valid_tme_link(message_link):
         rows.append([InlineKeyboardButton("🔗 View Request", url=str(message_link))])
     return InlineKeyboardMarkup(rows)
 
@@ -439,7 +443,7 @@ def build_approved_request_keyboard(
             InlineKeyboardButton("💬 Custom Reply", callback_data=make_request_callback(CB_REPLY_PREFIX, request_id)),
         ],
     ]
-    if message_link:
+    if _is_valid_tme_link(message_link):
         rows.append([InlineKeyboardButton("🔗 View Request", url=str(message_link))])
     return InlineKeyboardMarkup(rows)
 
