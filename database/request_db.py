@@ -11,7 +11,7 @@ from pymongo import ReturnDocument
 
 logger = logging.getLogger(__name__)
 
-VALID_REQUEST_STATUSES = ("pending", "approved", "rejected")
+VALID_REQUEST_STATUSES = ("pending", "approved", "rejected", "uploaded")
 
 
 def normalize_request_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -39,6 +39,8 @@ def normalize_request_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
         )
     normalized.setdefault("processed_by", None)
     normalized.setdefault("processed_at", None)
+    normalized.setdefault("uploaded_by", None)
+    normalized.setdefault("uploaded_at", None)
     normalized.setdefault("last_admin_reply_at", None)
     normalized.setdefault("last_admin_reply_by", None)
     normalized.setdefault("admin_chat_id", None)
@@ -131,6 +133,8 @@ class RequestDatabase:
             "created_at": now,
             "processed_by": None,
             "processed_at": None,
+            "uploaded_by": None,
+            "uploaded_at": None,
             "last_admin_reply_at": None,
             "last_admin_reply_by": None,
         }
@@ -211,6 +215,46 @@ class RequestDatabase:
                     "status": new_status,
                     "processed_by": int(admin_id),
                     "processed_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is not None:
+            return normalize_request_doc(updated), None
+
+        existing = await self.get_request(request_id)
+        return None, existing
+
+    async def mark_uploaded(
+        self,
+        request_id: str,
+        admin_id: int,
+        uploaded_at: Optional[datetime.datetime] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """
+        Atomically mark an approved (or pending) request as 'uploaded'.
+
+        Returns (updated_doc, None) if succeeded, or (None, existing_doc) if missing/already uploaded/rejected.
+        """
+        now = uploaded_at or datetime.datetime.now(datetime.timezone.utc)
+        eligible_filter = {
+            "request_id": request_id,
+            "$or": [
+                {"status": "approved"},
+                {"status": "APPROVED"},
+                {"status": "pending"},
+                {"status": "PENDING"},
+                {"status": {"$exists": False}},
+                {"status": None},
+            ],
+        }
+        updated = await self.requests.find_one_and_update(
+            eligible_filter,
+            {
+                "$set": {
+                    "status": "uploaded",
+                    "uploaded_by": int(admin_id),
+                    "uploaded_at": now,
                 }
             },
             return_document=ReturnDocument.AFTER,

@@ -21,6 +21,8 @@ from VLCBox.request_manager import (
     CB_APPROVE_PREFIX,
     CB_REJECT_PREFIX,
     CB_REPLY_PREFIX,
+    CB_UPLOAD_DONE_PREFIX,
+    GROUP_ANONYMOUS_BOT_ID,
     MAX_CALLBACK_BYTES,
     MAX_CUSTOM_REPLY_CHARS,
     ReplySessionManager,
@@ -173,10 +175,11 @@ def _make_query(
     user: SimpleNamespace | None,
     chat_id: int = -1003700508326,
     message_id: int = 501,
+    chat_type: str = "supergroup",
 ):
     msg = SimpleNamespace(
         id=message_id,
-        chat=SimpleNamespace(id=chat_id),
+        chat=SimpleNamespace(id=chat_id, type=chat_type),
         text="original",
         edit_text=AsyncMock(),
     )
@@ -196,11 +199,14 @@ def _make_group_message(
     message_id: int = 700,
     reply_to_message: SimpleNamespace | None = None,
     entities=None,
+    sender_chat: SimpleNamespace | None = None,
+    chat_type: str = "supergroup",
 ):
     msg = SimpleNamespace(
         id=message_id,
-        chat=SimpleNamespace(id=chat_id),
+        chat=SimpleNamespace(id=chat_id, type=chat_type),
         from_user=user,
+        sender_chat=sender_chat,
         text=text,
         entities=entities,
         reply_to_message=reply_to_message,
@@ -271,7 +277,7 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(callbacks, ["req_app#REQ-1001", "req_rej#REQ-1001", "req_rep#REQ-1001"])
 
     def test_callback_data_within_64_byte_limit(self):
-        for prefix in (CB_APPROVE_PREFIX, CB_REJECT_PREFIX, CB_REPLY_PREFIX):
+        for prefix in (CB_APPROVE_PREFIX, CB_REJECT_PREFIX, CB_REPLY_PREFIX, CB_UPLOAD_DONE_PREFIX):
             cb = make_request_callback(prefix, "REQ-99999999")
             self.assertLessEqual(len(cb.encode("utf-8")), MAX_CALLBACK_BYTES)
             self.assertIsNotNone(parse_request_callback(cb))
@@ -305,11 +311,137 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Good news! Your request has been approved.", dm_kwargs["text"])
         self.assertIn("REQ-1001", dm_kwargs["text"])
 
-        # Admin message updated and action buttons removed
+        # Admin message updated with Upload Done + Custom Reply buttons
         query.message.edit_text.assert_awaited_once()
         edit_args, edit_kwargs = query.message.edit_text.call_args
         self.assertIn("REQUEST APPROVED", edit_args[0])
+        approved_markup = edit_kwargs["reply_markup"]
+        self.assertIsNotNone(approved_markup)
+        approved_cbs = [
+            btn.callback_data
+            for row in approved_markup.inline_keyboard
+            for btn in row
+            if getattr(btn, "callback_data", None)
+        ]
+        self.assertEqual(approved_cbs, ["req_up#REQ-1001", "req_rep#REQ-1001"])
+
+    async def test_upload_done_after_approve_updates_message_and_notifies_user(self):
+        doc = await self._submit()
+        admin = _make_user(self.ADMIN_1, first_name="Boss")
+        q_app = _make_query(data=f"req_app#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_app)
+
+        # Non-admin cannot click Upload Done
+        non_admin = _make_user(self.USER_2, first_name="Other")
+        q_unauth = _make_query(data=f"req_up#{doc['request_id']}", user=non_admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_unauth)
+        self.assertEqual(q_unauth.answer.call_args.kwargs["text"], UNAUTHORIZED_ALERT)
+        self.assertEqual((await self.req_db.get_request(doc["request_id"]))["status"], "approved")
+
+        # Authorized admin clicks Upload Done
+        self.client.send_message.reset_mock()
+        q_up = _make_query(data=f"req_up#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_up)
+
+        stored = await self.req_db.get_request(doc["request_id"])
+        self.assertEqual(stored["status"], "uploaded")
+        self.assertEqual(stored["uploaded_by"], self.ADMIN_1)
+        self.assertIsNotNone(stored["uploaded_at"])
+
+        dm_kwargs = self.client.send_message.call_args.kwargs
+        self.assertEqual(dm_kwargs["chat_id"], self.USER_1)
+        self.assertIn("Uploaded", dm_kwargs["text"])
+
+        edit_args, edit_kwargs = q_up.message.edit_text.call_args
+        self.assertIn("UPLOAD COMPLETED", edit_args[0])
         self.assertIsNone(edit_kwargs["reply_markup"])
+
+        # Duplicate Upload Done prevented
+        self.client.send_message.reset_mock()
+        q_up2 = _make_query(data=f"req_up#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_up2)
+        self.assertIn("already been marked as uploaded", q_up2.answer.call_args.kwargs["text"])
+        self.client.send_message.assert_not_awaited()
+
+    async def test_custom_reply_works_after_approve_and_keeps_approved_status(self):
+        doc = await self._submit()
+        admin = _make_user(self.ADMIN_1, first_name="Boss")
+        await self.manager.handle_action_callback(
+            self.client,
+            _make_query(data=f"req_app#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"]),
+        )
+
+        # Start Custom Reply on the approved request
+        self.client.send_message.reset_mock()
+        q_rep = _make_query(data=f"req_rep#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_rep)
+        prompt_kwargs = self.client.send_message.call_args.kwargs
+        self.assertIsNotNone(prompt_kwargs.get("reply_markup"))
+
+        self.client.send_message.reset_mock()
+        reply_msg = _make_group_message(text="Uploading 1080p now, 10 mins!", user=admin, chat_id=self.ADMIN_CHAT)
+        self.assertTrue(await self.manager.handle_custom_reply_message(self.client, reply_msg))
+        self.assertEqual(self.client.send_message.call_args.kwargs["chat_id"], self.USER_1)
+        self.assertIn("Uploading 1080p now", self.client.send_message.call_args.kwargs["text"])
+        self.assertEqual((await self.req_db.get_request(doc["request_id"]))["status"], "approved")
+
+    async def test_custom_reply_supports_anonymous_admin_and_channel_pm_routing(self):
+        doc = await self._submit()
+        admin = _make_user(self.ADMIN_1, first_name="Boss")
+
+        # 1) Anonymous admin replying directly to the bot's ForceReply prompt in group
+        self.client.send_message.reset_mock()
+        q_rep = _make_query(data=f"req_rep#{doc['request_id']}", user=admin, message_id=doc["admin_message_id"])
+        await self.manager.handle_action_callback(self.client, q_rep)
+        active_sess, _ = self.sessions.get_session(self.ADMIN_CHAT, self.ADMIN_1)
+        prompt_id = active_sess.prompt_message_id
+
+        anon_user = _make_user(GROUP_ANONYMOUS_BOT_ID, first_name="Group")
+        anon_reply = _make_group_message(
+            text="Sent by anonymous admin",
+            user=anon_user,
+            chat_id=self.ADMIN_CHAT,
+            sender_chat=SimpleNamespace(id=self.ADMIN_CHAT),
+            reply_to_message=SimpleNamespace(id=prompt_id),
+        )
+        self.assertTrue(self.manager.has_pending_session_for_message(anon_reply))
+        self.client.send_message.reset_mock()
+        self.assertTrue(await self.manager.handle_custom_reply_message(self.client, anon_reply))
+        self.assertEqual(self.client.send_message.call_args.kwargs["chat_id"], self.USER_1)
+        self.assertIn("Sent by anonymous admin", self.client.send_message.call_args.kwargs["text"])
+
+        # 2) Broadcast channel routes prompt to admin PM and delivers reply
+        doc2 = await self._submit(title="Channel Test Movie")
+        self.client.send_message.reset_mock()
+        q_chan = _make_query(
+            data=f"req_rep#{doc2['request_id']}",
+            user=admin,
+            message_id=doc2["admin_message_id"],
+            chat_type="channel",
+        )
+        await self.manager.handle_action_callback(self.client, q_chan)
+        self.assertEqual(self.client.send_message.call_args.kwargs["chat_id"], self.ADMIN_1)
+
+        # Unrelated PM from another user does not match filter
+        other_pm = _make_group_message(
+            text="search movie",
+            user=_make_user(self.USER_2),
+            chat_id=self.USER_2,
+            chat_type="private",
+        )
+        self.assertFalse(self.manager.has_pending_session_for_message(other_pm))
+
+        admin_pm = _make_group_message(
+            text="Reply from PM for channel request",
+            user=admin,
+            chat_id=self.ADMIN_1,
+            chat_type="private",
+        )
+        self.assertTrue(self.manager.has_pending_session_for_message(admin_pm))
+        self.client.send_message.reset_mock()
+        self.assertTrue(await self.manager.handle_custom_reply_message(self.client, admin_pm))
+        self.assertEqual(self.client.send_message.call_args.kwargs["chat_id"], self.USER_1)
+        self.assertIn("Reply from PM for channel request", self.client.send_message.call_args.kwargs["text"])
 
     async def test_non_admin_cannot_approve(self):
         doc = await self._submit()
@@ -738,10 +870,15 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
 
             class _Filters:
                 group = _FilterObj()
+                private = _FilterObj()
                 incoming = _FilterObj()
 
                 @staticmethod
                 def regex(*args, **kwargs):
+                    return _FilterObj()
+
+                @staticmethod
+                def create(fn):
                     return _FilterObj()
 
             pyrogram_mod.Client = Client
@@ -751,6 +888,7 @@ class RequestSystemTests(unittest.IsolatedAsyncioTestCase):
             enums_mod.ParseMode = SimpleNamespace(HTML="HTML")
             types_mod.CallbackQuery = object
             types_mod.Message = object
+            types_mod.ForceReply = lambda selective=True: SimpleNamespace(selective=selective)
             types_mod.InlineKeyboardButton = lambda *a, **kw: SimpleNamespace(a=a, kw=kw)
             types_mod.InlineKeyboardMarkup = lambda kb: SimpleNamespace(inline_keyboard=kb)
             errors_mod.FloodWait = FloodWait

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 from database.request_db import RequestDatabase, request_db as default_request_db
-from info import ADMINS, REQST_CHANNEL
+from info import ADMINS, CHNL_LNK, GRP_LNK, REQST_CHANNEL
 
 try:
     from pyrogram import enums
@@ -26,7 +26,7 @@ try:
         PeerIdInvalid,
         UserIsBlocked,
     )
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from pyrogram.types import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
 except ImportError:  # pragma: no cover - lightweight fallback for test environments without pyrofork
     enums = None
 
@@ -49,6 +49,10 @@ except ImportError:  # pragma: no cover - lightweight fallback for test environm
     class MessageNotModified(Exception):
         pass
 
+    class ForceReply:  # type: ignore[no-redef]
+        def __init__(self, selective: bool = True):
+            self.selective = selective
+
     class InlineKeyboardButton:  # type: ignore[no-redef]
         def __init__(self, text: str, callback_data: Optional[str] = None, url: Optional[str] = None):
             self.text = text
@@ -67,10 +71,12 @@ if logger.level == logging.NOTSET:
 CB_APPROVE_PREFIX = "req_app"
 CB_REJECT_PREFIX = "req_rej"
 CB_REPLY_PREFIX = "req_rep"
+CB_UPLOAD_DONE_PREFIX = "req_up"
 CB_REQUEST_FILE_PREFIX = "request_file"
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
-REQUEST_CALLBACK_RE = re.compile(r"^(req_(?:app|rej|rep))#([A-Za-z0-9_-]{1,48})$")
+REQUEST_CALLBACK_RE = re.compile(r"^(req_(?:app|rej|rep|up))#([A-Za-z0-9_-]{1,48})$")
+GROUP_ANONYMOUS_BOT_ID = 1087968824
 
 MAX_CALLBACK_BYTES = 64
 MAX_TITLE_CHARS = 300
@@ -97,6 +103,7 @@ class ReplySession:
     expires_at: float
     prompt_message_id: Optional[int] = None
     request_admin_message_id: Optional[int] = None
+    origin_chat_id: Optional[int] = None
 
 
 class ReplySessionManager:
@@ -139,6 +146,7 @@ class ReplySessionManager:
         requested_title: str,
         prompt_message_id: Optional[int] = None,
         request_admin_message_id: Optional[int] = None,
+        origin_chat_id: Optional[int] = None,
     ) -> Tuple[ReplySession, Optional[ReplySession]]:
         self.purge_expired()
         key = self._key(chat_id, admin_id)
@@ -154,6 +162,7 @@ class ReplySessionManager:
             expires_at=now + self.ttl_seconds,
             prompt_message_id=prompt_message_id,
             request_admin_message_id=request_admin_message_id,
+            origin_chat_id=int(origin_chat_id) if origin_chat_id is not None else int(chat_id),
         )
         self._sessions[key] = session
         while len(self._sessions) > self._max_sessions:
@@ -182,6 +191,25 @@ class ReplySessionManager:
     def pop_session(self, chat_id: int, admin_id: int) -> Optional[ReplySession]:
         return self._sessions.pop(self._key(chat_id, admin_id), None)
 
+    def find_session_by_prompt(
+        self,
+        chat_id: int,
+        reply_to_message_id: Optional[int],
+    ) -> Tuple[Optional[ReplySession], bool]:
+        """Resolve a session when an anonymous admin replies directly to the bot's prompt."""
+        if reply_to_message_id is None:
+            return None, False
+        cid = int(chat_id)
+        rid = int(reply_to_message_id)
+        now = self._clock()
+        for key, sess in list(self._sessions.items()):
+            if sess.chat_id == cid and sess.prompt_message_id == rid:
+                if now > sess.expires_at:
+                    self._sessions.pop(key, None)
+                    return sess, True
+                return sess, False
+        return None, False
+
     def clear_sessions_for_request(self, request_id: str) -> int:
         keys = [k for k, s in self._sessions.items() if s.request_id == request_id]
         for k in keys:
@@ -199,7 +227,7 @@ def is_valid_callback_bytes(data: Optional[str]) -> bool:
 
 
 def make_request_callback(prefix: str, request_id: str) -> str:
-    if prefix not in (CB_APPROVE_PREFIX, CB_REJECT_PREFIX, CB_REPLY_PREFIX):
+    if prefix not in (CB_APPROVE_PREFIX, CB_REJECT_PREFIX, CB_REPLY_PREFIX, CB_UPLOAD_DONE_PREFIX):
         raise ValueError(f"Unsupported request callback prefix: {prefix}")
     if not REQUEST_ID_RE.match(request_id or ""):
         raise ValueError(f"Invalid request_id: {request_id!r}")
@@ -220,6 +248,7 @@ def parse_request_callback(data: Optional[str]) -> Optional[Tuple[str, str]]:
         CB_APPROVE_PREFIX: "approve",
         CB_REJECT_PREFIX: "reject",
         CB_REPLY_PREFIX: "reply",
+        CB_UPLOAD_DONE_PREFIX: "upload_done",
     }
     action = action_map.get(prefix)
     if not action:
@@ -329,6 +358,9 @@ def format_admin_request_text(
     if status == "approved":
         header = "✅ <b>REQUEST APPROVED</b>"
         status_label = "APPROVED"
+    elif status == "uploaded":
+        header = "📦 <b>UPLOAD COMPLETED</b>"
+        status_label = "UPLOADED"
     elif status == "rejected":
         header = "❌ <b>REQUEST REJECTED</b>"
         status_label = "REJECTED"
@@ -348,15 +380,29 @@ def format_admin_request_text(
         f"📌 <b>Status:</b> <b>{status_label}</b>",
     ]
 
-    if status in ("approved", "rejected"):
+    if status in ("approved", "rejected", "uploaded"):
         processed_by = req_doc.get("processed_by")
         if processed_by is not None:
-            admin_mention = _user_html_mention(processed_by, admin_name or f"Admin {processed_by}")
+            role_label = "Approved By" if status in ("approved", "uploaded") else "Processed By"
+            display_admin = admin_name if status == "approved" and admin_name else f"Admin {processed_by}"
+            admin_mention = _user_html_mention(processed_by, display_admin)
             lines.append(
-                f"👮 <b>Processed By:</b> {admin_mention} (<code>{html.escape(str(processed_by))}</code>)"
+                f"👮 <b>{role_label}:</b> {admin_mention} (<code>{html.escape(str(processed_by))}</code>)"
             )
-        processed_at = html.escape(_format_dt(req_doc.get("processed_at")))
-        lines.append(f"🕒 <b>Processed At:</b> <code>{processed_at}</code>")
+        if req_doc.get("processed_at") is not None:
+            processed_at = html.escape(_format_dt(req_doc.get("processed_at")))
+            time_label = "Approved At" if status in ("approved", "uploaded") else "Processed At"
+            lines.append(f"🕒 <b>{time_label}:</b> <code>{processed_at}</code>")
+
+    if status == "uploaded":
+        uploaded_by = req_doc.get("uploaded_by")
+        if uploaded_by is not None:
+            up_mention = _user_html_mention(uploaded_by, admin_name or f"Admin {uploaded_by}")
+            lines.append(
+                f"📦 <b>Uploaded By:</b> {up_mention} (<code>{html.escape(str(uploaded_by))}</code>)"
+            )
+        uploaded_at = html.escape(_format_dt(req_doc.get("uploaded_at")))
+        lines.append(f"🕒 <b>Uploaded At:</b> <code>{uploaded_at}</code>")
 
     return "\n".join(lines)
 
@@ -380,8 +426,35 @@ def build_admin_request_keyboard(
     return InlineKeyboardMarkup(rows)
 
 
+def build_approved_request_keyboard(
+    request_id: str,
+    message_link: Optional[str] = None,
+) -> InlineKeyboardMarkup:
+    """Build the Upload Done / Custom Reply inline keyboard for approved requests."""
+    rows = [
+        [
+            InlineKeyboardButton("📦 Upload Done", callback_data=make_request_callback(CB_UPLOAD_DONE_PREFIX, request_id)),
+        ],
+        [
+            InlineKeyboardButton("💬 Custom Reply", callback_data=make_request_callback(CB_REPLY_PREFIX, request_id)),
+        ],
+    ]
+    if message_link:
+        rows.append([InlineKeyboardButton("🔗 View Request", url=str(message_link))])
+    return InlineKeyboardMarkup(rows)
+
+
+def _build_uploaded_user_keyboard() -> Optional[InlineKeyboardMarkup]:
+    row = []
+    if CHNL_LNK:
+        row.append(InlineKeyboardButton("📢 Updates Channel", url=str(CHNL_LNK)))
+    if GRP_LNK:
+        row.append(InlineKeyboardButton("🎬 Search in Group", url=str(GRP_LNK)))
+    return InlineKeyboardMarkup([row]) if row else None
+
+
 def format_user_status_message(req_doc: Dict[str, Any], status: str) -> str:
-    """Build the private notification sent to the requester when approved or rejected."""
+    """Build the private notification sent to the requester when approved, rejected, or uploaded."""
     request_id = html.escape(str(req_doc.get("request_id") or ""))
     title = html.escape(str(req_doc.get("requested_title") or ""))
 
@@ -392,6 +465,14 @@ def format_user_status_message(req_doc: Dict[str, Any], status: str) -> str:
             f"🔖 <b>Request ID:</b> <code>{request_id}</code>\n\n"
             "Our team has received your request and will process it.\n\n"
             "Thank you for using VLCBOX!"
+        )
+    if status == "uploaded":
+        return (
+            "✅ <b>Your Requested Content Has Been Uploaded!</b>\n\n"
+            f"🎞 <b>Title:</b> <code>{title}</code>\n"
+            f"🔖 <b>Request ID:</b> <code>{request_id}</code>\n\n"
+            "Your requested movie/series is now available. Kindly search in our group to get your files!\n\n"
+            "Thank you for using VLCBOX! 🎬"
         )
     return (
         "❌ <b>Request Update</b>\n\n"
@@ -487,6 +568,7 @@ async def _send_dm_safe(
     user_id: int,
     text: str,
     *,
+    reply_markup: Any = None,
     max_flood_sleep: int = 5,
 ) -> Tuple[bool, str]:
     """
@@ -497,12 +579,15 @@ async def _send_dm_safe(
     """
     for attempt in range(2):
         try:
-            await client.send_message(
-                chat_id=int(user_id),
-                text=text,
-                parse_mode=_html_parse_mode(),
-                disable_web_page_preview=True,
-            )
+            kwargs: Dict[str, Any] = {
+                "chat_id": int(user_id),
+                "text": text,
+                "parse_mode": _html_parse_mode(),
+                "disable_web_page_preview": True,
+            }
+            if reply_markup is not None:
+                kwargs["reply_markup"] = reply_markup
+            await client.send_message(**kwargs)
             return True, "ok"
         except Exception as exc:
             if isinstance(exc, UserIsBlocked) or _is_exc_named(exc, "UserIsBlocked"):
@@ -730,11 +815,24 @@ class RequestManager:
             await self._process_decision(client, query, req_doc, target_status)
             return True
 
+        if action == "upload_done":
+            await self._process_upload_done(client, query, req_doc)
+            return True
+
         if action == "reply":
             await self._start_custom_reply(client, query, req_doc)
             return True
 
         return False
+
+    def _markup_for_status(self, req_doc: Dict[str, Any]) -> Optional[InlineKeyboardMarkup]:
+        status = str(req_doc.get("status") or "pending").lower()
+        link = req_doc.get("source_message_link")
+        if status == "pending":
+            return build_admin_request_keyboard(req_doc["request_id"], message_link=link)
+        if status == "approved":
+            return build_approved_request_keyboard(req_doc["request_id"], message_link=link)
+        return None
 
     async def _process_decision(
         self,
@@ -757,7 +855,11 @@ class RequestManager:
                 target_status,
                 admin_id,
             )
-            await _edit_message_safe(msg, format_admin_request_text(req_doc), reply_markup=None)
+            await _edit_message_safe(
+                msg,
+                format_admin_request_text(req_doc),
+                reply_markup=self._markup_for_status(req_doc),
+            )
             await _answer_callback_safe(
                 query,
                 f"⚠️ Request {request_id} has already been {req_doc['status']}.",
@@ -784,7 +886,11 @@ class RequestManager:
                     existing["status"],
                     admin_id,
                 )
-                await _edit_message_safe(msg, format_admin_request_text(existing), reply_markup=None)
+                await _edit_message_safe(
+                    msg,
+                    format_admin_request_text(existing),
+                    reply_markup=self._markup_for_status(existing),
+                )
                 await _answer_callback_safe(
                     query,
                     f"⚠️ Request {request_id} has already been {existing['status']}.",
@@ -801,7 +907,15 @@ class RequestManager:
         self.sessions.clear_sessions_for_request(request_id)
 
         updated_text = format_admin_request_text(updated, admin_name=admin_name)
-        await _edit_message_safe(msg, updated_text, reply_markup=None)
+        new_markup = (
+            build_approved_request_keyboard(
+                request_id,
+                message_link=updated.get("source_message_link"),
+            )
+            if target_status == "approved"
+            else None
+        )
+        await _edit_message_safe(msg, updated_text, reply_markup=new_markup)
 
         user_msg = format_user_status_message(updated, target_status)
         delivered, reason = await _send_dm_safe(client, updated["user_id"], user_msg)
@@ -824,6 +938,88 @@ class RequestManager:
                 show_alert=True,
             )
 
+    async def _process_upload_done(
+        self,
+        client: Any,
+        query: Any,
+        req_doc: Dict[str, Any],
+    ) -> None:
+        request_id = req_doc["request_id"]
+        from_user = query.from_user
+        admin_id = int(from_user.id)
+        admin_name = _display_name_from_user(from_user, fallback=f"Admin {admin_id}")
+        msg = getattr(query, "message", None)
+
+        if req_doc["status"] not in ("approved", "pending"):
+            logger.info(
+                "Upload done blocked on request_id=%s status=%s admin_id=%s",
+                request_id,
+                req_doc["status"],
+                admin_id,
+            )
+            await _edit_message_safe(
+                msg,
+                format_admin_request_text(req_doc),
+                reply_markup=self._markup_for_status(req_doc),
+            )
+            label = "marked as uploaded" if req_doc["status"] == "uploaded" else req_doc["status"]
+            await _answer_callback_safe(
+                query,
+                f"⚠️ Request {request_id} has already been {label}.",
+                show_alert=True,
+            )
+            return
+
+        updated, existing = await self.db.mark_uploaded(request_id, admin_id=admin_id)
+        if updated is None:
+            if existing is None:
+                await _answer_callback_safe(
+                    query,
+                    "❌ This request no longer exists or was deleted.",
+                    show_alert=True,
+                )
+            else:
+                await _edit_message_safe(
+                    msg,
+                    format_admin_request_text(existing),
+                    reply_markup=self._markup_for_status(existing),
+                )
+                await _answer_callback_safe(
+                    query,
+                    f"⚠️ Request {request_id} has already been {existing['status']}.",
+                    show_alert=True,
+                )
+            return
+
+        logger.info("Request marked uploaded request_id=%s uploaded_by=%s", request_id, admin_id)
+        self.sessions.clear_sessions_for_request(request_id)
+
+        updated_text = format_admin_request_text(updated, admin_name=admin_name)
+        await _edit_message_safe(msg, updated_text, reply_markup=None)
+
+        user_msg = format_user_status_message(updated, "uploaded")
+        delivered, reason = await _send_dm_safe(
+            client,
+            updated["user_id"],
+            user_msg,
+            reply_markup=_build_uploaded_user_keyboard(),
+        )
+        if delivered:
+            logger.info("User notified of upload completion request_id=%s user_id=%s", request_id, updated["user_id"])
+            await _answer_callback_safe(query, f"📦 Request {request_id} marked as uploaded and user notified.")
+        else:
+            logger.warning(
+                "Request uploaded but user DM failed request_id=%s user_id=%s reason=%s",
+                request_id,
+                updated["user_id"],
+                reason,
+            )
+            await _answer_callback_safe(
+                query,
+                f"📦 Request {request_id} marked as uploaded, but user could not be messaged ({_delivery_failure_notice(reason)}).",
+                show_alert=True,
+            )
+
     async def _start_custom_reply(
         self,
         client: Any,
@@ -831,7 +1027,7 @@ class RequestManager:
         req_doc: Dict[str, Any],
     ) -> None:
         request_id = req_doc["request_id"]
-        if req_doc["status"] != "pending":
+        if req_doc["status"] not in ("pending", "approved"):
             logger.info(
                 "Custom reply blocked on processed request_id=%s status=%s",
                 request_id,
@@ -840,7 +1036,7 @@ class RequestManager:
             await _edit_message_safe(
                 getattr(query, "message", None),
                 format_admin_request_text(req_doc),
-                reply_markup=None,
+                reply_markup=self._markup_for_status(req_doc),
             )
             await _answer_callback_safe(
                 query,
@@ -850,17 +1046,23 @@ class RequestManager:
             return
 
         msg = query.message
-        chat_id = int(msg.chat.id)
+        origin_chat_id = int(msg.chat.id)
         admin_id = int(query.from_user.id)
         title = html.escape(str(req_doc.get("requested_title") or "Untitled Request"))
 
+        chat_type_raw = getattr(getattr(msg, "chat", None), "type", None)
+        chat_type_name = str(getattr(chat_type_raw, "name", chat_type_raw or "")).lower()
+        is_channel = "channel" in chat_type_name
+        session_chat_id = admin_id if is_channel else origin_chat_id
+
         _, previous = self.sessions.start_session(
             admin_id=admin_id,
-            chat_id=chat_id,
+            chat_id=session_chat_id,
             request_id=request_id,
             target_user_id=int(req_doc["user_id"]),
             requested_title=req_doc["requested_title"],
             request_admin_message_id=getattr(msg, "id", None),
+            origin_chat_id=origin_chat_id,
         )
 
         replace_note = ""
@@ -871,45 +1073,124 @@ class RequestManager:
             "✍️ <b>Send the message you want to deliver to this user.</b>\n\n"
             f"🔖 <b>Request ID:</b> <code>{html.escape(request_id)}</code>\n"
             f"🎞 <b>Title:</b> <code>{title}</code>\n\n"
-            "Send /cancel to cancel this action."
+            "Reply to this message with your text, or send /cancel to cancel."
             f"{replace_note}"
         )
 
         prompt_msg = None
         try:
-            prompt_msg = await client.send_message(
-                chat_id=chat_id,
-                text=prompt_text,
-                reply_to_message_id=getattr(msg, "id", None),
-                parse_mode=_html_parse_mode(),
-                disable_web_page_preview=True,
-            )
+            send_kwargs: Dict[str, Any] = {
+                "chat_id": session_chat_id,
+                "text": prompt_text,
+                "reply_markup": ForceReply(selective=True),
+                "parse_mode": _html_parse_mode(),
+                "disable_web_page_preview": True,
+            }
+            if not is_channel and getattr(msg, "id", None) is not None:
+                send_kwargs["reply_to_message_id"] = getattr(msg, "id", None)
+            prompt_msg = await client.send_message(**send_kwargs)
         except Exception as exc:
             logger.error("Failed sending custom reply prompt request_id=%s (%s)", request_id, type(exc).__name__)
-            self.sessions.pop_session(chat_id, admin_id)
-            await _answer_callback_safe(query, "❌ Could not start reply session. Please try again.", show_alert=True)
+            self.sessions.pop_session(session_chat_id, admin_id)
+            if is_channel:
+                await _answer_callback_safe(
+                    query,
+                    "⚠️ Please start the bot in private chat first so I can receive your custom reply.",
+                    show_alert=True,
+                )
+            else:
+                await _answer_callback_safe(query, "❌ Could not start reply session. Please try again.", show_alert=True)
             return
 
         if prompt_msg is not None and getattr(prompt_msg, "id", None) is not None:
-            active, expired = self.sessions.get_session(chat_id, admin_id)
+            active, expired = self.sessions.get_session(session_chat_id, admin_id)
             if active is not None and not expired and active.request_id == request_id:
                 active.prompt_message_id = int(prompt_msg.id)
 
-        logger.info("Custom reply session started request_id=%s admin_id=%s chat_id=%s", request_id, admin_id, chat_id)
-        await _answer_callback_safe(query, "✍️ Send your custom reply message in this chat.")
+        logger.info(
+            "Custom reply session started request_id=%s admin_id=%s session_chat_id=%s origin_chat_id=%s",
+            request_id,
+            admin_id,
+            session_chat_id,
+            origin_chat_id,
+        )
+        if is_channel:
+            await _answer_callback_safe(query, "✍️ Check your private chat with the bot to send your reply!", show_alert=True)
+        else:
+            await _answer_callback_safe(query, "✍️ Reply to the prompt in this chat to send your message.")
+
+    def _resolve_session_for_message(
+        self,
+        message: Any,
+    ) -> Tuple[Optional[ReplySession], bool, bool]:
+        """
+        Look up a pending ReplySession for an incoming message.
+
+        Returns (session, was_expired, is_anonymous_admin).
+        """
+        chat = getattr(message, "chat", None)
+        if not chat or getattr(chat, "id", None) is None:
+            return None, False, False
+        chat_id = int(chat.id)
+        from_user = getattr(message, "from_user", None)
+        uid = getattr(from_user, "id", None)
+
+        if uid is not None and int(uid) != GROUP_ANONYMOUS_BOT_ID:
+            sess, expired = self.sessions.get_session(chat_id, int(uid))
+            return sess, expired, False
+
+        sender_chat = getattr(message, "sender_chat", None)
+        reply_to = getattr(message, "reply_to_message", None)
+        if (
+            sender_chat is not None
+            and getattr(sender_chat, "id", None) is not None
+            and int(sender_chat.id) == chat_id
+            and reply_to is not None
+        ):
+            sess, expired = self.sessions.find_session_by_prompt(
+                chat_id,
+                getattr(reply_to, "id", None),
+            )
+            return sess, expired, sess is not None
+
+        return None, False, False
+
+    def has_pending_session_for_message(self, message: Any) -> bool:
+        """Non-destructive check used by Pyrogram filters to intercept only active/expired reply sessions."""
+        chat = getattr(message, "chat", None)
+        if not chat or getattr(chat, "id", None) is None:
+            return False
+        chat_id = int(chat.id)
+        from_user = getattr(message, "from_user", None)
+        uid = getattr(from_user, "id", None)
+
+        if uid is not None and int(uid) != GROUP_ANONYMOUS_BOT_ID:
+            return self.sessions._key(chat_id, int(uid)) in self.sessions._sessions
+
+        sender_chat = getattr(message, "sender_chat", None)
+        reply_to = getattr(message, "reply_to_message", None)
+        if (
+            sender_chat is not None
+            and getattr(sender_chat, "id", None) is not None
+            and int(sender_chat.id) == chat_id
+            and reply_to is not None
+            and getattr(reply_to, "id", None) is not None
+        ):
+            rid = int(reply_to.id)
+            return any(
+                s.chat_id == chat_id and s.prompt_message_id == rid
+                for s in self.sessions._sessions.values()
+            )
+        return False
 
     async def handle_cancel_command(self, client: Any, message: Any) -> bool:
         """Handle /cancel for an active or expired admin custom reply session."""
-        from_user = getattr(message, "from_user", None)
-        chat = getattr(message, "chat", None)
-        if not from_user or not chat:
-            return False
-
-        chat_id = int(chat.id)
-        admin_id = int(from_user.id)
-        session, expired = self.sessions.get_session(chat_id, admin_id)
+        session, expired, _ = self._resolve_session_for_message(message)
         if session is None:
             return False
+
+        chat_id = session.chat_id
+        admin_id = session.admin_id
 
         if expired:
             logger.info(
@@ -942,16 +1223,13 @@ class RequestManager:
         Returns True if the message belonged to a reply session (handled or warned) and
         should stop propagation; False if the user has no reply session in this chat.
         """
-        from_user = getattr(message, "from_user", None)
-        chat = getattr(message, "chat", None)
-        if not from_user or not chat:
-            return False
-
-        chat_id = int(chat.id)
-        admin_id = int(from_user.id)
-        session, expired = self.sessions.get_session(chat_id, admin_id)
+        session, expired, is_anonymous_admin = self._resolve_session_for_message(message)
         if session is None:
             return False
+
+        chat_id = session.chat_id
+        admin_id = session.admin_id
+        from_user = getattr(message, "from_user", None)
 
         raw_text = getattr(message, "text", None) or ""
         # Let unrelated slash commands pass through without hijacking them (except /cancel handled separately)
@@ -971,7 +1249,7 @@ class RequestManager:
             )
             return True
 
-        if not is_authorized_admin(from_user, self._get_admins()):
+        if not is_anonymous_admin and not is_authorized_admin(from_user, self._get_admins()):
             self.sessions.pop_session(chat_id, admin_id)
             logger.warning("Unauthorized user attempted custom reply user_id=%s request_id=%s", admin_id, session.request_id)
             await message.reply_text(UNAUTHORIZED_ALERT, parse_mode=_html_parse_mode())
@@ -987,7 +1265,8 @@ class RequestManager:
             )
             return True
 
-        if not self._is_valid_admin_context(chat_id, req_doc):
+        origin_chat_id = session.origin_chat_id if session.origin_chat_id is not None else chat_id
+        if not self._is_valid_admin_context(origin_chat_id, req_doc):
             self.sessions.pop_session(chat_id, admin_id)
             await message.reply_text(
                 "⚠️ Custom reply is only allowed inside the configured admin request group.",

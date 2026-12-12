@@ -13,17 +13,24 @@ from VLCBox.util.base_clients import MainBot
 logger = logging.getLogger(__name__)
 
 
-@MainBot.on_callback_query(filters.regex(r"^req_(?:app|rej|rep)#"), group=-1)
+async def _has_reply_session_filter(_, __, message: Message) -> bool:
+    return request_manager.has_pending_session_for_message(message)
+
+
+has_reply_session = filters.create(_has_reply_session_filter)
+
+
+@MainBot.on_callback_query(filters.regex(r"^req_(?:app|rej|rep|up)#"), group=-1)
 async def handle_request_action_callback(client: Client, query: CallbackQuery):
-    """Handle Approve, Reject, and Custom Reply button callbacks before group=0 catch-alls."""
+    """Handle Approve, Reject, Upload Done, and Custom Reply callbacks before group=0 catch-alls."""
     handled = await request_manager.handle_action_callback(client, query)
     if handled:
         raise StopPropagation
 
 
-@MainBot.on_message(filters.group & filters.incoming, group=-1)
+@MainBot.on_message((filters.group | filters.private) & filters.incoming & has_reply_session, group=-1)
 async def handle_admin_reply_session_message(client: Client, message: Message):
-    """Capture /cancel or custom reply text from an admin with an active reply session."""
+    """Capture /cancel or custom reply text from an admin with a pending reply session."""
     raw_text = (getattr(message, "text", None) or "").strip()
     lower = raw_text.lower()
     if lower == "/cancel" or lower.startswith("/cancel@") or lower.startswith("/cancel "):
