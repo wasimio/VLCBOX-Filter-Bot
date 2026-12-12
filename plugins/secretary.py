@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
 from pyrogram import Client, StopPropagation, enums, filters
 from pyrogram.types import CallbackQuery, Message
@@ -19,6 +20,14 @@ from VLCBox.telegram.streaming import is_private_chat
 from VLCBox.util.base_clients import MainBot
 
 logger = logging.getLogger(__name__)
+if logger.level == logging.NOTSET:
+    logger.setLevel(logging.INFO)
+
+logger.info("[SECRETARY] Module loaded")
+logger.info(
+    "[SECRETARY] Feature enabled: %s",
+    "true" if is_secretary_mode_enabled() else "false",
+)
 
 
 @MainBot.on_message(filters.command("secretary") & filters.incoming)
@@ -29,7 +38,8 @@ async def secretary_info_command(client: Client, message: Message):
     chat_type = getattr(chat, "type", None)
     if not is_private_chat(chat_id, chat_type):
         await message.reply_text(
-            "🤖 <b>Secretary Mode</b> only works in private chat with the bot. Please DM me directly."
+            "🤖 <b>Secretary Mode</b> only works in private chat with the bot. Please DM me directly.",
+            parse_mode=enums.ParseMode.HTML,
         )
         return
 
@@ -62,32 +72,71 @@ async def handle_secretary_callback(client: Client, query: CallbackQuery):
 @MainBot.on_message(filters.private & filters.text & filters.incoming, group=-1)
 async def handle_secretary_private_message(client: Client, message: Message):
     """Intercept private text requests when SECRETARY_MODE_ENABLED=true without affecting disabled mode."""
-    if not is_secretary_mode_enabled():
+    cid = uuid.uuid4().hex[:8]
+    chat = getattr(message, "chat", None)
+    logger.info(
+        "[SECRETARY][cid=%s] 1. Private message received msg_id=%s",
+        cid,
+        getattr(message, "id", None),
+    )
+    logger.info("[SECRETARY][cid=%s] 2. Secretary handler entered", cid)
+
+    enabled = is_secretary_mode_enabled()
+    logger.info(
+        "[SECRETARY][cid=%s] 3. Feature flag checked enabled=%s",
+        cid,
+        "true" if enabled else "false",
+    )
+    if not enabled:
         return
 
     text = getattr(message, "text", None) or ""
     stripped = text.strip()
     if not stripped or stripped.startswith("/") or stripped.startswith("#"):
+        logger.info("[SECRETARY][cid=%s] Skipping command/hashtag/empty message", cid)
         return
 
     user = getattr(message, "from_user", None)
     if not user or getattr(user, "is_bot", False):
+        logger.info("[SECRETARY][cid=%s] Skipping missing or bot sender", cid)
         return
 
     # Preserve banned user handling in banned.py
     if int(user.id) in getattr(temp, "BANNED_USERS", ()):
+        logger.info("[SECRETARY][cid=%s] Passing banned user to banned.py", cid)
         return
 
     # Preserve admin custom reply sessions and pending review flows
     if request_manager.has_pending_session_for_message(message):
+        logger.info("[SECRETARY][cid=%s] Passing message to pending admin reply session", cid)
         return
 
     try:
         if await review_db.get_pending(int(user.id)):
+            logger.info("[SECRETARY][cid=%s] Passing message to pending review session", cid)
             return
     except Exception:
         pass
 
-    handled = await secretary_service.handle_message(client, message)
+    try:
+        handled = await secretary_service.handle_message(client, message, correlation_id=cid)
+    except Exception:
+        logger.exception("[SECRETARY][cid=%s] Unhandled error in Secretary Mode", cid)
+        try:
+            await client.send_message(
+                chat_id=getattr(chat, "id", int(user.id)),
+                text="⚠️ Sorry, something went wrong while processing your request. Please try again.",
+                reply_to_message_id=getattr(message, "id", None),
+            )
+        except Exception:
+            pass
+        raise StopPropagation
+
     if handled:
         raise StopPropagation
+
+
+if getattr(handle_secretary_private_message, "handlers", None):
+    logger.info("[SECRETARY] Private message handler registered")
+else:
+    logger.warning("[SECRETARY] Private message handler NOT attached to function")

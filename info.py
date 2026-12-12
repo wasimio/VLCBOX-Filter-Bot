@@ -164,8 +164,15 @@ YEARS = ["1900", "1991", "1992", "1993", "1994", "1995", "1996", "1997", "1998",
 # Online Stream and Download
 STREAM_MODE = bool(environ.get('STREAM_MODE', True)) # Set True or False
 ENABLE_RICH_MESSAGES = (environ.get('ENABLE_RICH_MESSAGES') or 'True').strip().lower() in ('true', '1', 'yes', 'on')
+def _parse_bool_env(value, default: bool = False) -> bool:
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+_SECRETARY_MODE_ENV_AT_IMPORT = environ.get('SECRETARY_MODE_ENABLED')
 STREAMING_REPLY_ENABLED = (environ.get('STREAMING_REPLY_ENABLED') or 'False').strip().lower() in ('true', '1', 'yes', 'on')
-SECRETARY_MODE_ENABLED = (environ.get('SECRETARY_MODE_ENABLED') or 'False').strip().lower() in ('true', '1', 'yes', 'on')
+SECRETARY_MODE_ENABLED = _parse_bool_env(_SECRETARY_MODE_ENV_AT_IMPORT, False)
 
 # If Stream Mode Is True Then Fill All Required Variable, If False Then Don't Fill.
 MULTI_CLIENT = False

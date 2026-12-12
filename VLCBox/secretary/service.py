@@ -9,7 +9,9 @@ from __future__ import annotations
 import html
 import logging
 import math
+import os
 import re
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from VLCBox.secretary.delivery import (
@@ -57,12 +59,22 @@ EPISODES_PER_PAGE = 12
 
 
 def is_secretary_mode_enabled() -> bool:
-    """Return whether Secretary Mode is enabled via SECRETARY_MODE_ENABLED."""
+    """Return whether Secretary Mode is enabled via SECRETARY_MODE_ENABLED (supports runtime env)."""
     try:
         import info
+        current_env = os.environ.get("SECRETARY_MODE_ENABLED")
+        import_env = getattr(info, "_SECRETARY_MODE_ENV_AT_IMPORT", None)
+        if current_env != import_env:
+            if current_env is None or str(current_env).strip() == "":
+                return False
+            return str(current_env).strip().lower() in ("true", "1", "yes", "on")
         return bool(getattr(info, "SECRETARY_MODE_ENABLED", False))
     except Exception:
         return False
+
+
+def _html_parse_mode() -> Any:
+    return getattr(enums, "ParseMode", None).HTML if enums is not None and hasattr(enums, "ParseMode") else None
 
 
 def _format_size(num_bytes: int) -> str:
@@ -132,24 +144,30 @@ async def _send_panel(
             logger.warning("Rich panel fallback triggered (%s)", type(exc).__name__)
 
     markup = InlineKeyboardMarkup(button_rows) if button_rows else None
+    pm_html = _html_parse_mode()
     if edit_message is not None and hasattr(edit_message, "edit_text"):
         try:
-            await edit_message.edit_text(
-                html_text,
-                reply_markup=markup,
-                disable_web_page_preview=True,
-            )
+            edit_kwargs: Dict[str, Any] = {
+                "reply_markup": markup,
+                "disable_web_page_preview": True,
+            }
+            if pm_html is not None:
+                edit_kwargs["parse_mode"] = pm_html
+            await edit_message.edit_text(html_text, **edit_kwargs)
             return getattr(edit_message, "id", None)
         except Exception:
             pass
 
-    sent_msg = await client.send_message(
-        chat_id=chat_id,
-        text=html_text,
-        reply_markup=markup,
-        reply_to_message_id=reply_to_message_id,
-        disable_web_page_preview=True,
-    )
+    send_kwargs: Dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": html_text,
+        "reply_markup": markup,
+        "reply_to_message_id": reply_to_message_id,
+        "disable_web_page_preview": True,
+    }
+    if pm_html is not None:
+        send_kwargs["parse_mode"] = pm_html
+    sent_msg = await client.send_message(**send_kwargs)
     return getattr(sent_msg, "id", None)
 
 
@@ -216,17 +234,30 @@ class SecretaryService:
         uid = getattr(user, "id", None)
         return uid is not None and int(uid) > 0
 
-    async def handle_message(self, client: Any, message: Any) -> bool:
+    async def handle_message(
+        self,
+        client: Any,
+        message: Any,
+        *,
+        correlation_id: Optional[str] = None,
+    ) -> bool:
         """
         Handle an incoming private text message for Secretary Mode.
 
         Returns True if handled by Secretary Mode; False if rejected (non-private chat,
         bot sender, command/hashtag, or invalid context).
         """
+        cid = correlation_id or uuid.uuid4().hex[:8]
         chat = getattr(message, "chat", None)
         user = getattr(message, "from_user", None)
-        if not self._is_valid_private_context(chat, user):
-            logger.debug("Secretary Mode rejected non-private or invalid context")
+        chat_valid = self._is_valid_private_context(chat, user)
+        logger.info(
+            "[SECRETARY][cid=%s] 4. Chat type validated valid=%s chat_type=%s",
+            cid,
+            chat_valid,
+            getattr(getattr(chat, "type", None), "value", getattr(chat, "type", None)),
+        )
+        if not chat_valid:
             return False
 
         raw_text = getattr(message, "text", None)
@@ -242,7 +273,19 @@ class SecretaryService:
 
         lock = self.state.get_user_lock(user_id)
         async with lock:
+            logger.info("[SECRETARY][cid=%s] 6. Intent parser called", cid)
             intent = parse_intent(stripped)
+            logger.info(
+                "[SECRETARY][cid=%s] 7. Intent detected content_type=%s intent=%s year=%s season=%s episode=%s quality=%s followup=%s",
+                cid,
+                intent.content_type,
+                intent.intent,
+                intent.year,
+                intent.season,
+                intent.episode,
+                intent.quality,
+                intent.is_follow_up_hint,
+            )
 
             if intent.intent == "cancel":
                 cleared = self.state.clear_session(user_id)
@@ -252,14 +295,17 @@ class SecretaryService:
                     else "👍 Nothing active to cancel. Send a movie or series name to search!"
                 )
                 await client.send_message(chat_id=chat_id, text=reply_txt, reply_to_message_id=msg_id)
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=cancel", cid)
                 return True
 
             # Check whether this message is a short follow-up to an active session
             active_session, was_expired = self.state.get_session(user_id)
             if active_session is not None and self._is_session_followup(active_session, stripped, intent):
-                return await self._handle_followup_message(
+                res_ok = await self._handle_followup_message(
                     client, message, active_session, stripped, intent
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=followup handled=%s", cid, res_ok)
+                return res_ok
 
             if active_session is None and was_expired and (
                 intent.is_follow_up_hint or stripped.isdigit()
@@ -269,6 +315,7 @@ class SecretaryService:
                     text="⌛ Your previous selection has expired. Please send the movie or series name again.",
                     reply_to_message_id=msg_id,
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=expired_followup", cid)
                 return True
 
             if intent.is_follow_up_hint and active_session is None:
@@ -276,7 +323,9 @@ class SecretaryService:
                     chat_id=chat_id,
                     text="🎬 Please include the movie or series name (for example: <code>Interstellar 2014</code> or <code>Breaking Bad S01E01</code>).",
                     reply_to_message_id=msg_id,
+                    **({"parse_mode": _html_parse_mode()} if _html_parse_mode() is not None else {}),
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=missing_title_hint", cid)
                 return True
 
             if intent.intent == "empty":
@@ -285,6 +334,7 @@ class SecretaryService:
                     text="💬 Please type a movie or TV-series name so I can look it up for you.",
                     reply_to_message_id=msg_id,
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=empty", cid)
                 return True
 
             if intent.intent == "non_media":
@@ -298,7 +348,9 @@ class SecretaryService:
                         "• <code>Find Money Heist 1080p</code>"
                     ),
                     reply_to_message_id=msg_id,
+                    **({"parse_mode": _html_parse_mode()} if _html_parse_mode() is not None else {}),
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=non_media", cid)
                 return True
 
             if intent.intent == "latest_episode" and not intent.title:
@@ -306,7 +358,9 @@ class SecretaryService:
                     chat_id=chat_id,
                     text="📺 Which series would you like the latest episode for? Example: <code>Latest episode of Breaking Bad</code>",
                     reply_to_message_id=msg_id,
+                    **({"parse_mode": _html_parse_mode()} if _html_parse_mode() is not None else {}),
                 )
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=latest_missing_title", cid)
                 return True
 
             # Topic change or fresh request: safely replace any old pending session
@@ -320,7 +374,14 @@ class SecretaryService:
                 notify_on_deny=True,
                 reply_to_message_id=msg_id,
             )
+            logger.info(
+                "[SECRETARY][cid=%s] 5. User permission checked allowed=%s reason=%s",
+                cid,
+                access.allowed,
+                access.reason,
+            )
             if not access.allowed:
+                logger.info("[SECRETARY][cid=%s] 9. Response generated outcome=access_denied reason=%s", cid, access.reason)
                 return True
 
             docs = await search_catalogue(
@@ -330,9 +391,22 @@ class SecretaryService:
                 collections=self._collections,
             )
             assessment = assess_matches(intent, docs)
-            return await self._process_assessment(
+            logger.info(
+                "[SECRETARY][cid=%s] 8. Catalogue search called candidate_count=%s confidence=%s",
+                cid,
+                len(docs),
+                assessment.confidence,
+            )
+            handled = await self._process_assessment(
                 client, message, intent, assessment, access
             )
+            logger.info(
+                "[SECRETARY][cid=%s] 9. Response generated outcome=processed handled=%s confidence=%s",
+                cid,
+                handled,
+                assessment.confidence,
+            )
+            return handled
 
     @staticmethod
     def _is_session_followup(session: SecretarySession, raw_text: str, intent: MediaIntent) -> bool:

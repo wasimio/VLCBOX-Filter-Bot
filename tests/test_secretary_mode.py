@@ -299,12 +299,20 @@ def _install_runtime_stubs() -> dict[str, object | None]:
 
         class MainBot:
             @staticmethod
-            def on_callback_query(*a, **kw):
-                return lambda fn: fn
+            def on_callback_query(filt=None, group=0):
+                def _dec(fn):
+                    fn.handlers = getattr(fn, "handlers", [])
+                    fn.handlers.append((("callback", filt), group))
+                    return fn
+                return _dec
 
             @staticmethod
-            def on_message(*a, **kw):
-                return lambda fn: fn
+            def on_message(filt=None, group=0):
+                def _dec(fn):
+                    fn.handlers = getattr(fn, "handlers", [])
+                    fn.handlers.append((("message", filt), group))
+                    return fn
+                return _dec
 
         base_mod.MainBot = MainBot
         _set_mod("VLCBox.util.base_clients", base_mod)
@@ -993,8 +1001,22 @@ class FeatureFlagAndPluginRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(is_secretary_mode_enabled())
 
     async def test_plugin_handler_noop_when_disabled_and_intercepts_when_enabled(self):
-        import plugins.secretary as sec_plugin
+        import os
+        with self.assertLogs("plugins.secretary", level="INFO") as startup_logs:
+            import plugins.secretary as sec_plugin
         from pyrogram import StopPropagation
+
+        joined_startup = "\n".join(startup_logs.output)
+        self.assertIn("[SECRETARY] Module loaded", joined_startup)
+        self.assertIn("[SECRETARY] Feature enabled: false", joined_startup)
+        self.assertIn("[SECRETARY] Private message handler registered", joined_startup)
+
+        # Verify handler registration counts and group priorities
+        self.assertEqual(len(sec_plugin.handle_secretary_private_message.handlers), 1)
+        self.assertEqual(sec_plugin.handle_secretary_private_message.handlers[0][1], -1)
+        self.assertEqual(len(sec_plugin.handle_secretary_callback.handlers), 1)
+        self.assertEqual(sec_plugin.handle_secretary_callback.handlers[0][1], -1)
+        self.assertEqual(len(sec_plugin.secretary_info_command.handlers), 1)
 
         client = _make_fake_client()
         msg = _make_message("Interstellar", uid=6006)
@@ -1002,6 +1024,12 @@ class FeatureFlagAndPluginRegressionTests(unittest.IsolatedAsyncioTestCase):
         # Disabled by default -> returns without StopPropagation so pm_filter runs normally
         self.info.SECRETARY_MODE_ENABLED = False
         await sec_plugin.handle_secretary_private_message(client, msg)
+
+        # Runtime env override ("true") enables Secretary Mode dynamically
+        with patch.dict(os.environ, {"SECRETARY_MODE_ENABLED": "true"}):
+            self.assertTrue(is_secretary_mode_enabled())
+        with patch.dict(os.environ, {"SECRETARY_MODE_ENABLED": "false"}):
+            self.assertFalse(is_secretary_mode_enabled())
 
         # Enabled -> delegates to secretary_service and stops propagation
         self.info.SECRETARY_MODE_ENABLED = True
@@ -1011,11 +1039,54 @@ class FeatureFlagAndPluginRegressionTests(unittest.IsolatedAsyncioTestCase):
                 await sec_plugin.handle_secretary_private_message(client, msg)
             mock_handle.assert_awaited_once()
 
-        # Command /secretary rejects group chats
+        # Command /secretary rejects group chats and works in private chat
         grp_cmd = _make_message("/secretary", uid=6006, chat_id=-100111, chat_type="supergroup")
         await sec_plugin.secretary_info_command(client, grp_cmd)
         grp_cmd.reply_text.assert_awaited_once()
         self.assertIn("private chat", grp_cmd.reply_text.call_args.args[0].lower())
+
+        pm_cmd = _make_message("/secretary", uid=6006)
+        await sec_plugin.secretary_info_command(client, pm_cmd)
+        pm_cmd.reply_text.assert_awaited_once()
+        self.assertIn("enabled", pm_cmd.reply_text.call_args.args[0].lower())
+
+    async def test_step6_all_message_types_and_trace_logs(self):
+        import plugins.secretary as sec_plugin
+        from pyrogram import StopPropagation
+
+        docs = _sample_catalogue()
+        store = SecretaryStateStore(ttl_seconds=60)
+        svc = SecretaryService(
+            state=store,
+            search_fn=_make_search_fn(docs),
+            collections=[FakeCollection(docs)],
+            get_file_details_fn=_make_details_fn(docs),
+            access_checker=AsyncMock(return_value=AccessCheckResult(allowed=True, is_premium=True)),
+            schedule_auto_delete=False,
+        )
+        client = _make_fake_client()
+        self.info.SECRETARY_MODE_ENABLED = True
+
+        with patch.object(sec_plugin, "secretary_service", svc), \
+             patch.object(sec_plugin.review_db, "get_pending", new=AsyncMock(return_value=None)), \
+             patch("VLCBox.util.rich_message.is_rich_messages_enabled", return_value=False):
+
+            for sample in ("Interstellar", "Give me Interstellar 2014", "Breaking Bad", "Breaking Bad S01E01", "Hello"):
+                msg = _make_message(sample, uid=7007)
+                with self.assertLogs("VLCBox.secretary.service", level="INFO") as svc_logs:
+                    with self.assertRaises(StopPropagation):
+                        await sec_plugin.handle_secretary_private_message(client, msg)
+                joined = "\n".join(svc_logs.output)
+                self.assertIn("4. Chat type validated", joined)
+                self.assertIn("6. Intent parser called", joined)
+                self.assertIn("7. Intent detected", joined)
+                self.assertIn("9. Response generated", joined)
+
+            # /secretary is skipped by private text handler so command handler serves it
+            cmd_msg = _make_message("/secretary", uid=7007)
+            await sec_plugin.handle_secretary_private_message(client, cmd_msg)
+            await sec_plugin.secretary_info_command(client, cmd_msg)
+            cmd_msg.reply_text.assert_awaited_once()
 
 
 if __name__ == "__main__":

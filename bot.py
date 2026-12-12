@@ -40,6 +40,14 @@ async def start():
     print('\n')
     print('Initalizing Your Bot')
     await VLCBoxBot.start()
+    try:
+        sec_handlers = [
+            h for h in getattr(VLCBoxBot, "dispatcher", None).groups.get(-1, [])
+            if getattr(getattr(h, "callback", None), "__module__", "") == "plugins.secretary"
+        ]
+        logging.info("[SECRETARY] Dispatcher registered handlers in group=-1: count=%s", len(sec_handlers))
+    except Exception as exc:
+        logging.warning("[SECRETARY] Could not inspect dispatcher handlers: %s", type(exc).__name__)
     bot_info = await VLCBoxBot.get_me()
     await initialize_clients()
     # The following loop is redundant as VLCBoxBot already loads plugins automatically
