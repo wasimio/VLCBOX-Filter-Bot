@@ -4,6 +4,7 @@
 
 import asyncio
 import logging
+import info
 from info import *
 from pyrogram import Client
 from VLCBox.util.config_parser import TokenParser
@@ -44,7 +45,7 @@ async def initialize_clients():
     clients = [c for c in clients if c is not None]
     multi_clients.update(dict(clients))
     if len(multi_clients) != 1:
-        MULTI_CLIENT = True
+        info.MULTI_CLIENT = True
         print("Multi-Client Mode Enabled")
     else:
         print("No additional clients were initialized, using default client")

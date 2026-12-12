@@ -57,7 +57,7 @@ _DEBOUNCED_CB_EXACT = {
     "start", "clone", "filters", "global_filters", "help", "about",
     "subscription", "manuelfilter", "button", "autofilter", "coct",
     "admin", "store_file", "r_txt", "s_txt", "extra", "stats",
-    "shortlink_info", "tele", "ytdl", "share", "song", "json", "sticker",
+    "shortlink_info", "tele", "ytdl", "share", "song", "social_dl", "json", "sticker",
     "tamil_info", "english_info", "hindi_info", "telugu_info",
     "malayalam_info", "urdu_info", "bangladesh_info", "kannada_info",
     "gujarati_info",
@@ -361,6 +361,7 @@ _SIMPLE_MENU_SPECS = {
     "tele": ("🖼️ Telegraph", lambda q: script.TELE_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
     "share": ("📤 Share Text", lambda q: script.SHARE_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
     "song": ("🎵 Song Download", lambda q: script.SONG_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
+    "social_dl": ("📥 Instagram & X Downloader", lambda q: script.SOCIAL_DL_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
     "sticker": ("🏷️ Sticker ID", lambda q: script.STICKER_TXT, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="help"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
     "tamil_info": ("🎬 Tamil Guide", lambda q: script.TAMIL_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
     "english_info": ("🎬 English Guide", lambda q: script.ENGLISH_INFO, lambda: [[InlineKeyboardButton("⟸ Bᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ", url="telegram.me/rickakhtar")]]),
@@ -2152,7 +2153,8 @@ async def cb_handler(client: Client, query: CallbackQuery):
              InlineKeyboardButton('ʏᴛ-ᴅʟ', callback_data='ytdl'),
              InlineKeyboardButton('ꜱʜᴀʀᴇ ᴛᴇxᴛ', callback_data='share')
          ], [
-             InlineKeyboardButton('ꜱᴏɴɢ', callback_data='song')
+             InlineKeyboardButton('ꜱᴏɴɢ', callback_data='song'),
+             InlineKeyboardButton('ɪɢ / x / ᴅʟ', callback_data='social_dl')
          ], [
              InlineKeyboardButton('ꜱᴛɪᴄᴋᴇʀ-ɪᴅ', callback_data='sticker'),
              InlineKeyboardButton('ᴊ-ꜱᴏɴ', callback_data='json')

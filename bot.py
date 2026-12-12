@@ -25,6 +25,7 @@ from plugins import web_server
 from plugins.clone import restart_bots
 
 from VLCBox.bot import VLCBoxBot
+from VLCBox.downloader.manager import get_download_manager
 from VLCBox.util.keepalive import ping_server
 from VLCBox.bot.clients import initialize_clients
 
@@ -53,6 +54,7 @@ async def start():
     #         print("VLCBox Imported => " + plugin_name)
     if ON_HEROKU:
         asyncio.create_task(ping_server())
+    get_download_manager().cleanup_stale_temp_dirs()
     b_users, b_chats = await db.get_banned()
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats

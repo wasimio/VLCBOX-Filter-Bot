@@ -121,13 +121,17 @@ Cᴏᴍᴍᴀɴᴅs Aɴᴅ Usᴀɢᴇ:
   
  ./info  - <code>ɢᴇᴛ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ ᴀʙᴏᴜᴛ ᴀ ᴜꜱᴇʀ.</code> 
   
- ./song - Download any song [<code>example /song vaa vaathi song</code>] 
+ ./song - Search & download any song [<code>example /song Believer Imagine Dragons</code>]
+ ./mp3 - Download YouTube audio [<code>example /mp3 https://youtu.be/...</code>]
   
  ./telegraph - <code>Telegraph generator sen under 5MB video or photo I give telegraph link</code> 
   
  ./tts - <code>This command usage text to voice converter</code> 
   
- ./video - This command usage any YouTube video download hd [<code>example /video https://youtu.be/example...</code>]
+ ./video - Download YouTube video [<code>example /video https://youtu.be/...</code>]
+ ./ig - Download public Instagram Reels/videos [<code>example /ig https://www.instagram.com/reel/...</code>]
+ ./x - Download public X/Twitter videos [<code>example /x https://x.com/user/status/...</code>]
+ ./dl - Auto-detect YouTube, Instagram, or X link [<code>example /dl https://...</code>]
 
 ./font - This command usage stylish and cool font generator [<code>example /font hi</code>]"""
 
@@ -284,19 +288,38 @@ Aᴠᴀɪʟᴀʙʟᴇ ᴄᴏᴍᴍᴀɴᴅs:
 • /pbatch - <code>Jᴜsᴛ ʟɪᴋᴇ /batch, ʙᴜᴛ ᴛʜᴇ ғɪʟᴇs ᴡɪʟʟ ʙᴇ sᴇɴᴅ ᴡɪᴛʜ ғᴏʀᴡᴀʀᴅ ʀᴇsᴛʀɪᴄᴛɪᴏɴs.</code>
 • /plink - <code>Jᴜsᴛ ʟɪᴋᴇ /link, ʙᴜᴛ ᴛʜᴇ ғɪʟᴇ ᴡɪʟʟ ʙᴇ sᴇɴᴅ ᴡɪᴛʜ ғᴏʀᴡᴀʀᴅ ʀᴇsᴛʀɪᴄᴛɪᴏɴ.</code>"""
 
-    SONG_TXT = """<b>ꜱᴏɴɢ ᴅᴏᴡɴʟᴏᴀᴅ ᴍᴏᴅᴜʟᴇ</b> 
-      
- <b>ꜱᴏɴɢ ᴅᴏᴡɴʟᴏᴀᴅ ᴍᴏᴅᴜʟᴇ, ꜰᴏʀ ᴛʜᴏꜱᴇ ᴡʜᴏ ʟᴏᴠᴇ ᴍᴜꜱɪᴄ. yᴏᴜ ᴄᴀɴ ᴜꜱᴇ ᴛʜɪꜱ ꜰᴇᴀᴛᴜᴇ ꜰᴏʀ ᴅᴏᴡɴʟᴏᴀᴅ ᴀɴy ꜱᴏɴɢ ᴡɪᴛʜ ꜱᴜᴩᴇʀ ꜰᴀꜱᴛ ꜱᴩᴇᴇᴅ. ᴡᴏʀᴋꜱ ʙᴏᴛ ᴀɴᴅ ɢʀᴏᴜᴩꜱ ᴏɴʟy...</b> 
-  
- <b>ᴄᴏᴍᴍᴀɴᴅꜱ</b> :<b> 𝄟⃝.  /song ꜱᴏɴɢ ɴᴀᴍᴇ</b></b>""" 
-  
-    YTDL_TXT = """<b>ʜᴇʟᴩ yᴏᴜ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ ᴠɪᴅᴇᴏ ꜰʀᴏᴍ yᴏᴜᴛᴜʙᴇ. 
-  
- ᴜꜱᴀɢᴇ : yᴏᴜ ᴄᴀɴ ᴅᴏᴡɴʟᴏᴀᴅ ᴀɴy ᴠɪᴅᴇᴏ ꜰʀᴏᴍ yᴏᴜᴛᴜʙᴇ 
-  
- ʜᴏᴡ ᴛᴏ ᴜꜱᴇ : ᴛyᴩᴇ - /video ᴏʀ /mp4 
-  
- ᴇxᴀᴍᴩʟᴇ :<code>/mp4 https://youtu.be/example...</code></b>""" 
+    SONG_TXT = """<b>ꜱᴏɴɢ & ᴀᴜᴅɪᴏ ᴅᴏᴡɴʟᴏᴀᴅ ᴍᴏᴅᴜʟᴇ</b>
+
+<b>ꜱᴇᴀʀᴄʜ ꜱᴏɴɢꜱ ᴏɴ ʏᴏᴜᴛᴜʙᴇ ᴀɴᴅ ᴄʜᴏᴏꜱᴇ ʏᴏᴜʀ ᴛʀᴀᴄᴋ, ᴏʀ ꜱᴇɴᴅ ᴀ ᴅɪʀᴇᴄᴛ ʏᴏᴜᴛᴜʙᴇ ʟɪɴᴋ.</b>
+
+<b>ᴄᴏᴍᴍᴀɴᴅꜱ:</b>
+• <code>/song Believer Imagine Dragons</code>
+• <code>/mp3 https://youtube.com/watch?v=VIDEO_ID</code>"""
+
+    YTDL_TXT = """<b>ᴍᴇᴅɪᴀ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ (ʏᴏᴜᴛᴜʙᴇ • ɪɴꜱᴛᴀɢʀᴀᴍ • x)</b>
+
+<b>ʏᴏᴜᴛᴜʙᴇ:</b>
+• <code>/video https://youtube.com/watch?v=VIDEO_ID</code>
+• <code>/mp4 https://youtu.be/VIDEO_ID</code>
+• <code>/song Believer Imagine Dragons</code> | <code>/mp3 URL</code>
+
+<b>ɪɴꜱᴛᴀɢʀᴀᴍ & x (ᴛᴡɪᴛᴛᴇʀ):</b>
+• <code>/ig https://www.instagram.com/reel/REEL_ID/</code> (alias: <code>/instagram</code>)
+• <code>/x https://x.com/username/status/POST_ID</code> (alias: <code>/twitter</code>)
+• <code>/dl URL</code> — ᴀᴜᴛᴏ-ᴅᴇᴛᴇᴄᴛ ᴘʟᴀᴛꜰᴏʀᴍ & ᴄʜᴏᴏꜱᴇ ᴠɪᴅᴇᴏ / ᴀᴜᴅɪᴏ / Qᴜᴀʟɪᴛʏ"""
+
+    SOCIAL_DL_TXT = """<b>📸 ɪɴꜱᴛᴀɢʀᴀᴍ & 🐦 x (ᴛᴡɪᴛᴛᴇʀ) ᴅᴏᴡɴʟᴏᴀᴅᴇʀ</b>
+
+<b>ɪɴꜱᴛᴀɢʀᴀᴍ:</b>
+• <code>/ig URL</code> or <code>/instagram URL</code>
+• Supports public Reels, public video posts, and accessible public Stories.
+
+<b>x (ᴛᴡɪᴛᴛᴇʀ):</b>
+• <code>/x URL</code> or <code>/twitter URL</code>
+• Supports public video posts with quality selection (1080p / 720p / 480p / 360p).
+
+<b>ᴜɴɪꜰɪᴇᴅ:</b>
+• <code>/dl URL</code> — Auto-detects YouTube, Instagram, or X.""" 
   
     TTS_TXT = """<b>ᴛᴛꜱ 🎤 ᴍᴏᴅᴜʟᴇ : ᴛʀᴀɴꜱʟᴀᴛᴇ ᴛᴇxᴛ ᴛᴏ ꜱᴩᴇᴇᴄʜ 
   

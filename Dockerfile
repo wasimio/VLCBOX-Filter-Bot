@@ -2,16 +2,23 @@
 # Subscribe YouTube Channel For Amazing Bot @vlcbox
 # Ask Doubt on telegram @rickakhtar
 
-FROM python:3.10.8-slim-buster
+FROM python:3.11-slim-bookworm
 
-RUN apt update && apt upgrade -y
-RUN apt install git ffmpeg -y
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    ffmpeg \
+    curl \
+    unzip \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Deno for yt-dlp JavaScript challenge solving
+RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh
+
 COPY requirements.txt /requirements.txt
+RUN pip3 install --no-cache-dir -U pip && pip3 install --no-cache-dir -U -r /requirements.txt
 
-RUN cd /
-RUN pip3 install -U pip && pip3 install -U -r requirements.txt
-RUN mkdir /VLCBOX-Filter-Bot
+RUN mkdir -p /VLCBOX-Filter-Bot
 WORKDIR /VLCBOX-Filter-Bot
 COPY . /VLCBOX-Filter-Bot
 CMD ["python", "bot.py"]
-

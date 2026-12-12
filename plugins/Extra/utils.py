@@ -9,16 +9,23 @@ from pyrogram.errors import UserNotParticipant
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram import enums
 
+_LAST_PROGRESS_EDIT = {}
+
 async def progress_for_pyrogram(current, total, ud_type, message, start):
 
     now = time.time()
-    diff = now - start
-    if round(diff % 10.00) == 0 or current == total:
-        # if round(current / total * 100, 0) % 5 == 0:
-        percentage = current * 100 / total
+    diff = max(now - start, 0.001)
+    msg_key = (getattr(getattr(message, "chat", None), "id", 0), getattr(message, "id", 0))
+    last_edit = _LAST_PROGRESS_EDIT.get(msg_key, 0.0)
+    is_complete = bool(total and current >= total)
+    if is_complete or (now - last_edit) >= 4.5:
+        _LAST_PROGRESS_EDIT[msg_key] = now
+        if is_complete:
+            _LAST_PROGRESS_EDIT.pop(msg_key, None)
+        percentage = (current * 100 / total) if total > 0 else 0.0
         speed = current / diff
         elapsed_time = round(diff) * 1000
-        time_to_completion = round((total - current) / speed) * 1000
+        time_to_completion = (round((total - current) / speed) * 1000) if (speed > 0 and total > current) else 0
         estimated_total_time = elapsed_time + time_to_completion
 
         elapsed_time = TimeFormatter(milliseconds=elapsed_time)

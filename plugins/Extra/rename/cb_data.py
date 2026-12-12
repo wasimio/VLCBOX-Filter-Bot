@@ -18,7 +18,7 @@ import logging
 logger = logging.getLogger(__name__)
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 
-@MainBot.on_callback_query(filters.regex('cancel'))
+@MainBot.on_callback_query(filters.regex(r'^cancel$'))
 async def cancel(bot,update):
     try:
         await update.message.delete()
